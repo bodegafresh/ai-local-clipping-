@@ -1,0 +1,29 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,DejaVu Sans,68,&H00FFFFFF,&H00CBEB91,&H000A0A0A,&H80000000,-1,0,0,0,100,100,0,0,1,5,2,2,70,70,390,1
+Style: HookBanner,DejaVu Sans,54,&H00FFFFFF,&H00FFFFFF,&H2810141D,&H60000000,-1,0,0,0,100,100,1,0,3,18,0,8,70,70,175,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 1,0:00:00.00,0:00:03.80,HookBanner,,0,0,0,,{\fad(150,250)\fscx95\fscy95\t(0,120,\fscx100\fscy100)}{\1c&H00FFFFFF&}CORRECCIÓN
+Dialogue: 0,0:00:00.00,0:00:01.82,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k2\1c&H00CBEB91&}primera {\k40\1c&H0000E5FF&}edición {\k116\1c&H00CBEB91&}pero\N{\k24\1c&H0000E5FF&}también
+Dialogue: 0,0:00:01.86,0:00:03.30,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k34\1c&H00CBEB91&}hiciste {\k24\1c&H0000E5FF&}algo {\k52\1c&H00CBEB91&}típico\N{\k34\1c&H0000E5FF&}de
+Dialogue: 0,0:00:03.34,0:00:05.36,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k50\1c&H00CBEB91&}principiante {\k14\1c&H0000E5FF&}que {\k36\1c&H00CBEB91&}es\N{\k46\1c&H0000E5FF&}clave {\k56\1c&H00CBEB91&}corregir
+Dialogue: 0,0:00:05.40,0:00:07.58,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k18\1c&H00CBEB91&}ahora {\k110\1c&H0000E5FF&}lo {\k26\1c&H00CBEB91&}bueno {\k30\1c&H0000E5FF&}muy\N{\k34\1c&H00CBEB91&}importante
+Dialogue: 0,0:00:07.62,0:00:10.90,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k102\1c&H00CBEB91&}lograste {\k98\1c&H0000E5FF&}intención\N{\k32\1c&H00CBEB91&}visual {\k96\1c&H0000E5FF&}tu
+Dialogue: 0,0:00:10.94,0:00:12.96,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k24\1c&H00CBEB91&}versión {\k60\1c&H0000E5FF&}editada\N{\k100\1c&H00CBEB91&}tiene {\k18\1c&H0000E5FF&}más
+Dialogue: 0,0:00:13.00,0:00:15.54,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k70\1c&H00CBEB91&}dramatismo {\k48\1c&H0000E5FF&}tiene {\k26\1c&H00CBEB91&}más\N{\k76\1c&H0000E5FF&}contraste {\k34\1c&H00CBEB91&}se
+Dialogue: 0,0:00:15.58,0:00:18.11,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k54\1c&H00CBEB91&}siente {\k80\1c&H0000E5FF&}más {\k119\1c&H00CBEB91&}artística
+Dialogue: 0,0:00:21.62,0:00:25.44,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k92\1c&H00CBEB91&}eso {\k12\1c&H0000E5FF&}es {\k136\1c&H00CBEB91&}excelente {\k50\1c&H0000E5FF&}ya\N{\k22\1c&H00CBEB91&}estás {\k70\1c&H0000E5FF&}dejando
+Dialogue: 0,0:00:25.48,0:00:28.26,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k52\1c&H00CBEB91&}de {\k50\1c&H0000E5FF&}solo {\k56\1c&H00CBEB91&}corregir {\k32\1c&H0000E5FF&}y\N{\k58\1c&H00CBEB91&}empezando {\k30\1c&H0000E5FF&}a
+Dialogue: 0,0:00:28.30,0:00:31.66,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k96\1c&H00CBEB91&}interpretar {\k4\1c&H0000E5FF&}la\N{\k30\1c&H00CBEB91&}imagen {\k194\1c&H0000E5FF&}separaste {\k12\1c&H00CBEB91&}el
+Dialogue: 0,0:00:31.70,0:00:32.95,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k66\1c&H00CBEB91&}sujeto {\k19\1c&H0000E5FF&}del {\k40\1c&H00CBEB91&}fondo
+Dialogue: 0,0:00:34.94,0:00:37.24,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k88\1c&H00CBEB91&}oscureciste {\k44\1c&H0000E5FF&}el\N{\k44\1c&H00CBEB91&}entorno {\k28\1c&H0000E5FF&}el {\k26\1c&H00CBEB91&}gato
+Dialogue: 0,0:00:37.28,0:00:38.75,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k112\1c&H00CBEB91&}destaca {\k35\1c&H0000E5FF&}más

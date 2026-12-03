@@ -1,0 +1,2546 @@
+{
+  "version": 1,
+  "generado_en": "2026-11-26T23:21:31.613293+00:00",
+  "fuente": {
+    "entrada": "https://www.youtube.com/watch?v=KABPbOh0UCw",
+    "archivo": null,
+    "url": "https://www.youtube.com/watch?v=KABPbOh0UCw",
+    "duracion_segundos": 1994.354,
+    "duracion": "00:33:14.354",
+    "idioma": "es",
+    "whisper": "large-v3",
+    "ollama": "qwen2.5:7b"
+  },
+  "estilo_aplicado": "educar",
+  "resumen": {
+    "general": "El video se centra en la edición de imágenes utilizando GIMP, cubriendo consejos prácticos, trucos y consejos finales. Incluye humor y revelaciones para mantener la atención del público.",
+    "temas": [
+      "edición_de_imágenes",
+      "gimp",
+      "calidad_de_imagen",
+      "consejo_práctico",
+      "humor",
+      "revelación",
+      "proceso_de_editación",
+      "reacción_divertida"
+    ],
+    "tono": "educativo y entretenido",
+    "audiencia": "personas interesadas en mejorar sus habilidades de edición de imágenes",
+    "estilo_aplicado": "educar"
+  },
+  "transcripcion": {
+    "segmentos": [
+      {
+        "inicio": 0.0,
+        "fin": 2.76,
+        "texto": "¿Qué es lo que está pasando con esto?"
+      },
+      {
+        "inicio": 4.04,
+        "fin": 7.02,
+        "texto": "Hace mucho rato que no hago funcionar. [PAUSA 6.7s]"
+      },
+      {
+        "inicio": 13.74,
+        "fin": 17.46,
+        "texto": "No importa un pico lo que se vea en Facebook."
+      },
+      {
+        "inicio": 18.46,
+        "fin": 22.02,
+        "texto": "Lo que yo necesito es YouTube para que quede grabado."
+      },
+      {
+        "inicio": 22.04,
+        "fin": 26.92,
+        "texto": "Y así no guardo espacio. [PAUSA 6.9s]"
+      },
+      {
+        "inicio": 33.86,
+        "fin": 35.68,
+        "texto": "En mi disco duro. [PAUSA 2.4s]"
+      },
+      {
+        "inicio": 38.06,
+        "fin": 39.26,
+        "texto": "Chequeé en YouTube. [ÉNFASIS ALTO] [PAUSA 1.5s]"
+      },
+      {
+        "inicio": 40.8,
+        "fin": 42.52,
+        "texto": "Entonces, ¿qué iba a hacer yo? [PAUSA 3.2s]"
+      },
+      {
+        "inicio": 45.76,
+        "fin": 49.4,
+        "texto": "Iba a meter en fotos. [PAUSA 1.8s]"
+      },
+      {
+        "inicio": 51.2,
+        "fin": 53.86,
+        "texto": "Quiero aprender a editar imágenes."
+      },
+      {
+        "inicio": 54.42,
+        "fin": 57.08,
+        "texto": "Y las imágenes que quiero aprender a editar son"
+      },
+      {
+        "inicio": 58.28,
+        "fin": 59.38,
+        "texto": "las de los... [PAUSA 1.5s]"
+      },
+      {
+        "inicio": 60.92,
+        "fin": 61.52,
+        "texto": "mononos. [PAUSA 8.5s]"
+      },
+      {
+        "inicio": 70.0,
+        "fin": 73.22,
+        "texto": "Le digo a los gatitos que tuvo monona. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 73.76,
+        "fin": 76.22,
+        "texto": "La gatita de mi madre. [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 77.5,
+        "fin": 78.8,
+        "texto": "Que tiene mi madre. [ÉNFASIS ALTO] [PAUSA 1.7s]"
+      },
+      {
+        "inicio": 80.46,
+        "fin": 82.28,
+        "texto": "Aunque a ella realmente no le importa. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 83.52,
+        "fin": 86.3,
+        "texto": "Solo le importa que... [PAUSA 1.6s]"
+      },
+      {
+        "inicio": 87.92,
+        "fin": 89.64,
+        "texto": "Tengo buena foto igual. [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 90.2,
+        "fin": 91.96,
+        "texto": "La estoy seleccionando. [PAUSA 4.2s]"
+      },
+      {
+        "inicio": 96.2,
+        "fin": 98.62,
+        "texto": "Le importa que... [PAUSA 2.0s]"
+      },
+      {
+        "inicio": 100.58,
+        "fin": 102.96,
+        "texto": "Que tengan su función de... [ÉNFASIS ALTO]"
+      },
+      {
+        "inicio": 104.26,
+        "fin": 105.92,
+        "texto": "cazadores, cazadoras. [PAUSA 2.3s]"
+      },
+      {
+        "inicio": 108.18,
+        "fin": 111.08,
+        "texto": "Pero ella no tiene la mentalidad de... [PAUSA 2.9s]"
+      },
+      {
+        "inicio": 113.98,
+        "fin": 115.44,
+        "texto": "de que es parte de la familia. [ÉNFASIS ALTO] [PAUSA 4.1s]"
+      },
+      {
+        "inicio": 119.56,
+        "fin": 121.24,
+        "texto": "Oh, esta foto no la había visto."
+      },
+      {
+        "inicio": 121.28,
+        "fin": 121.68,
+        "texto": "Está buena. [PAUSA 4.3s]"
+      },
+      {
+        "inicio": 125.94,
+        "fin": 128.86,
+        "texto": "O sea, no está buena, pero estoy aprendiendo, como digo, a... [ÉNFASIS ALTO] [PAUSA 4.8s]"
+      },
+      {
+        "inicio": 133.7,
+        "fin": 134.74,
+        "texto": "a editar fotos. [PAUSA 3.9s]"
+      },
+      {
+        "inicio": 138.62,
+        "fin": 139.02,
+        "texto": "Ya."
+      },
+      {
+        "inicio": 139.08,
+        "fin": 139.42,
+        "texto": "Ya. [PAUSA 1.6s]"
+      },
+      {
+        "inicio": 141.0,
+        "fin": 141.82,
+        "texto": "Entonces, voy a... [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 141.82,
+        "fin": 143.34,
+        "texto": "a esas fotos que están seleccionadas. [ÉNFASIS ALTO]"
+      },
+      {
+        "inicio": 143.42,
+        "fin": 144.58,
+        "texto": "Las voy a... [PAUSA 6.3s]"
+      },
+      {
+        "inicio": 150.88,
+        "fin": 151.48,
+        "texto": "Descargar. [REACCIÓN/RISAS] [PAUSA 1.6s]"
+      },
+      {
+        "inicio": 153.12,
+        "fin": 154.32,
+        "texto": "42 fotos. [ÉNFASIS ALTO] [PAUSA 11.8s]"
+      },
+      {
+        "inicio": 166.08,
+        "fin": 167.28,
+        "texto": "42 fotos. [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 167.28,
+        "fin": 168.22,
+        "texto": "Now, I'm going to... [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 168.22,
+        "fin": 169.38,
+        "texto": "Ahora me voy a... [ÉNFASIS ALTO]"
+      },
+      {
+        "inicio": 169.38,
+        "fin": 170.74,
+        "texto": "I'm going to... [PAUSA 2.9s]"
+      },
+      {
+        "inicio": 173.64,
+        "fin": 176.46,
+        "texto": "my personal wallet..."
+      },
+      {
+        "inicio": 176.46,
+        "fin": 177.22,
+        "texto": "the wallet..."
+      },
+      {
+        "inicio": 177.22,
+        "fin": 177.62,
+        "texto": "The wallet of my mestラ i love her... [PAUSA 4.2s]"
+      },
+      {
+        "inicio": 181.82,
+        "fin": 182.42,
+        "texto": "Photos. [REACCIÓN/RISAS] [PAUSA 1.9s]"
+      },
+      {
+        "inicio": 184.32,
+        "fin": 185.74,
+        "texto": "eeeh... ya [ÉNFASIS ALTO] [PAUSA 5.1s]"
+      },
+      {
+        "inicio": 190.82,
+        "fin": 191.22,
+        "texto": "entonces [PAUSA 2.1s]"
+      },
+      {
+        "inicio": 193.32,
+        "fin": 193.88,
+        "texto": "veamos [PAUSA 2.1s]"
+      },
+      {
+        "inicio": 196.0,
+        "fin": 197.4,
+        "texto": "eeeh..."
+      },
+      {
+        "inicio": 197.4,
+        "fin": 201.02,
+        "texto": "ese documento [PAUSA 14.3s]"
+      },
+      {
+        "inicio": 215.32,
+        "fin": 215.96,
+        "texto": "eeeh... [PAUSA 6.4s]"
+      },
+      {
+        "inicio": 222.34,
+        "fin": 224.04,
+        "texto": "a ver si puedo hacer [PAUSA 13.2s]"
+      },
+      {
+        "inicio": 237.26,
+        "fin": 238.96,
+        "texto": "cada vez más chico el... [ÉNFASIS ALTO] [PAUSA 5.4s]"
+      },
+      {
+        "inicio": 244.32,
+        "fin": 244.34,
+        "texto": "... [PAUSA 25.4s]"
+      },
+      {
+        "inicio": 269.7,
+        "fin": 271.88,
+        "texto": "ya creo que tengo lo más chico posible [ÉNFASIS ALTO]"
+      },
+      {
+        "inicio": 272.78,
+        "fin": 273.76,
+        "texto": "lo que es... [PAUSA 1.6s]"
+      },
+      {
+        "inicio": 275.32,
+        "fin": 276.4,
+        "texto": "la cámara [PAUSA 1.8s]"
+      },
+      {
+        "inicio": 278.18,
+        "fin": 279.58,
+        "texto": "entonces... [REACCIÓN/RISAS] [PAUSA 1.6s]"
+      },
+      {
+        "inicio": 281.2,
+        "fin": 282.6,
+        "texto": "documentos [PAUSA 1.7s]"
+      },
+      {
+        "inicio": 284.32,
+        "fin": 285.08,
+        "texto": "esa [PAUSA 2.2s]"
+      },
+      {
+        "inicio": 287.32,
+        "fin": 290.6,
+        "texto": "me voy a decir... eeeh... [PAUSA 1.5s]"
+      },
+      {
+        "inicio": 292.12,
+        "fin": 293.52,
+        "texto": "google [PAUSA 10.8s]"
+      },
+      {
+        "inicio": 304.32,
+        "fin": 304.62,
+        "texto": "entonces... [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 304.62,
+        "fin": 305.82,
+        "texto": "google.zip [PAUSA 6.5s]"
+      },
+      {
+        "inicio": 312.32,
+        "fin": 312.88,
+        "texto": "a"
+      },
+      {
+        "inicio": 312.88,
+        "fin": 313.1,
+        "texto": "... [ÉNFASIS ALTO]"
+      },
+      {
+        "inicio": 314.32,
+        "fin": 315.16,
+        "texto": "... [PAUSA 2.2s]"
+      },
+      {
+        "inicio": 317.32,
+        "fin": 317.9,
+        "texto": "... [PAUSA 2.4s]"
+      },
+      {
+        "inicio": 320.32,
+        "fin": 320.7,
+        "texto": "... [PAUSA 2.4s]"
+      },
+      {
+        "inicio": 323.12,
+        "fin": 324.32,
+        "texto": "..."
+      },
+      {
+        "inicio": 324.32,
+        "fin": 324.92,
+        "texto": "..."
+      },
+      {
+        "inicio": 324.92,
+        "fin": 325.4,
+        "texto": "..."
+      },
+      {
+        "inicio": 325.4,
+        "fin": 325.46,
+        "texto": "..."
+      },
+      {
+        "inicio": 325.46,
+        "fin": 325.56,
+        "texto": "... [PAUSA 2.6s]"
+      },
+      {
+        "inicio": 328.12,
+        "fin": 329.08,
+        "texto": "... [PAUSA 1.8s]"
+      },
+      {
+        "inicio": 330.84,
+        "fin": 331.8,
+        "texto": "..."
+      },
+      {
+        "inicio": 333.1,
+        "fin": 334.82,
+        "texto": "ahí están las imágenes [PAUSA 1.7s]"
+      },
+      {
+        "inicio": 336.54,
+        "fin": 339.64,
+        "texto": "deberían estar con la calidad que corresponde [ÉNFASIS ALTO] [PAUSA 2.6s]"
+      },
+      {
+        "inicio": 342.2,
+        "fin": 343.16,
+        "texto": "eeeh..."
+      },
+      {
+        "inicio": 343.16,
+        "fin": 343.38,
+        "texto": "..."
+      },
+      {
+        "inicio": 343.38,
+        "fin": 344.12,
+        "texto": "..."
+      },
+      {
+        "inicio": 344.12,
+        "fin": 344.6,
+        "texto": "..."
+      },
+      {
+        "inicio": 344.6,
+        "fin": 344.62,
+        "texto": "..."
+      },
+      {
+        "inicio": 344.62,
+        "fin": 345.34,
+        "texto": "... [PAUSA 7.1s]"
+      },
+      {
+        "inicio": 352.46,
+        "fin": 353.78,
+        "texto": "ahí está"
+      },
+      {
+        "inicio": 353.78,
+        "fin": 354.3,
+        "texto": "¿y me lodı? [ÉNFASIS ALTO] [PAUSA 7.7s]"
+      },
+      {
+        "inicio": 362.0,
+        "fin": 364.24,
+        "texto": "比... [PAUSA 6.8s]"
+      },
+      {
+        "inicio": 371.06,
+        "fin": 372.18,
+        "texto": "... [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 372.18,
+        "fin": 372.28,
+        "texto": "me toma una poca trampa [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 372.28,
+        "fin": 372.6,
+        "texto": "me trae la pelota [ÉNFASIS ALTO]"
+      },
+      {
+        "inicio": 372.6,
+        "fin": 372.74,
+        "texto": "ahí está [ÉNFASIS ALTO]"
+      },
+      {
+        "inicio": 372.74,
+        "fin": 372.88,
+        "texto": "ya es el último [ÉNFASIS ALTO]"
+      },
+      {
+        "inicio": 372.88,
+        "fin": 375.66,
+        "texto": "voy a agarrar otra foto"
+      },
+      {
+        "inicio": 375.66,
+        "fin": 383.74,
+        "texto": "voy a respirar"
+      },
+      {
+        "inicio": 380.78,
+        "fin": 381.78,
+        "texto": "SE ME HA LADO"
+      },
+      {
+        "inicio": 381.78,
+        "fin": 382.78,
+        "texto": "UN."
+      },
+      {
+        "inicio": 383.74,
+        "fin": 383.76,
+        "texto": "me voy a y [PAUSA 18.6s]"
+      },
+      {
+        "inicio": 402.36,
+        "fin": 403.84,
+        "texto": "que buena foto"
+      },
+      {
+        "inicio": 403.84,
+        "fin": 410.48,
+        "texto": "y la lulu [PAUSA 2.5s]"
+      },
+      {
+        "inicio": 412.94,
+        "fin": 414.66,
+        "texto": "dice que esta dando vuelta [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 414.66,
+        "fin": 415.6,
+        "texto": "ya [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 415.6,
+        "fin": 416.72,
+        "texto": "entonces [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 416.72,
+        "fin": 418.8,
+        "texto": "vamos a preguntar"
+      },
+      {
+        "inicio": 418.8,
+        "fin": 419.72,
+        "texto": "Jim [REACCIÓN/RISAS] [PAUSA 2.0s]"
+      },
+      {
+        "inicio": 421.68,
+        "fin": 423.3,
+        "texto": "es la alternativa [PAUSA 15.6s]"
+      },
+      {
+        "inicio": 438.94,
+        "fin": 439.16,
+        "texto": "entonces [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 439.16,
+        "fin": 440.42,
+        "texto": "si me voy a"
+      },
+      {
+        "inicio": 440.42,
+        "fin": 441.8,
+        "texto": "chat gdp [PAUSA 2.5s]"
+      },
+      {
+        "inicio": 444.34,
+        "fin": 447.04,
+        "texto": "me voy a la parte de [PAUSA 14.0s]"
+      },
+      {
+        "inicio": 461.02,
+        "fin": 462.82,
+        "texto": "con Jim [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 462.82,
+        "fin": 464.6,
+        "texto": "como puedo mejorar las imágenes [ÉNFASIS ALTO]"
+      },
+      {
+        "inicio": 464.6,
+        "fin": 465.78,
+        "texto": "vamos a preguntar [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 465.78,
+        "fin": 467.46,
+        "texto": "salud [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 467.46,
+        "fin": 468.22,
+        "texto": "salud [PAUSA 4.3s]"
+      },
+      {
+        "inicio": 472.52,
+        "fin": 473.24,
+        "texto": "salud [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 473.24,
+        "fin": 476.34,
+        "texto": "no coloco música [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 476.34,
+        "fin": 478.34,
+        "texto": "porque realmente mi intención es [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 478.34,
+        "fin": 480.02,
+        "texto": "que quede grabado en youtube [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 480.02,
+        "fin": 481.66,
+        "texto": "no mi disco duro [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 482.68,
+        "fin": 484.48,
+        "texto": "y si coloco música [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 485.84,
+        "fin": 486.56,
+        "texto": "youtube [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 487.44,
+        "fin": 488.96,
+        "texto": "le da la ansiedad"
+      },
+      {
+        "inicio": 488.96,
+        "fin": 489.24,
+        "texto": "del [PAUSA 2.1s]"
+      },
+      {
+        "inicio": 491.32,
+        "fin": 492.98,
+        "texto": "los derechos de autor [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 492.98,
+        "fin": 494.0,
+        "texto": "y [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 494.0,
+        "fin": 495.4,
+        "texto": "me caga"
+      },
+      {
+        "inicio": 496.36,
+        "fin": 498.02,
+        "texto": "entonces por esa razón"
+      },
+      {
+        "inicio": 498.02,
+        "fin": 500.3,
+        "texto": "es la que no estoy [PAUSA 3.7s]"
+      },
+      {
+        "inicio": 503.96,
+        "fin": 505.0,
+        "texto": "grabando para [PAUSA 5.3s]"
+      },
+      {
+        "inicio": 510.34,
+        "fin": 511.9,
+        "texto": "o sea [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 511.9,
+        "fin": 513.0,
+        "texto": "no estoy colgando música [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 513.0,
+        "fin": 513.64,
+        "texto": "para youtube [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 514.6,
+        "fin": 515.38,
+        "texto": "eee [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 516.48,
+        "fin": 517.26,
+        "texto": "eee [PAUSA 1.9s]"
+      },
+      {
+        "inicio": 519.14,
+        "fin": 520.5,
+        "texto": "los tips [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 520.5,
+        "fin": 521.32,
+        "texto": "de imagen [REACCIÓN/RISAS] [PAUSA 3.2s]"
+      },
+      {
+        "inicio": 524.52,
+        "fin": 525.64,
+        "texto": "excelente pregunta [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 525.64,
+        "fin": 527.44,
+        "texto": "aquí es donde pasas [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 527.44,
+        "fin": 528.38,
+        "texto": "de tomar fotos [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 528.38,
+        "fin": 529.72,
+        "texto": "a hacer fotografías [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 530.28,
+        "fin": 536.54,
+        "texto": "de verdad. Lo que haces en edición es tan importante como lo que haces con la cámara. [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 537.1,
+        "fin": 545.34,
+        "texto": "Te voy a enseñar flujos profesionales en GIMP aplicado exactamente a tus fotos de gatos. [ÉNFASIS ALTO] [PAUSA 3.5s]"
+      },
+      {
+        "inicio": 548.88,
+        "fin": 554.18,
+        "texto": "Objetivo de edición en tu foto. Corregir tres cosas. Luces quemadas, [ÉNFASIS ALTO] [PAUSA 1.7s]"
+      },
+      {
+        "inicio": 555.9,
+        "fin": 563.68,
+        "texto": "falta de contraste, dar look más pro, más detalle en el pelaje. [REACCIÓN/RISAS] [PAUSA 1.4s]"
+      },
+      {
+        "inicio": 565.08,
+        "fin": 575.12,
+        "texto": "Antes de empezar, mentalidad. No es hacerlas bonitas, es recuperar información más dirigir [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 575.12,
+        "fin": 583.28,
+        "texto": "la mirada. Buen punto lo que tiene que ver un fotógrafo o artista. [REACCIÓN/RISAS] [PAUSA 1.5s]"
+      },
+      {
+        "inicio": 584.74,
+        "fin": 590.26,
+        "texto": "Paso a paso en GIMP. Ajusta exposición, lo más importante, ruta. [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 591.44,
+        "fin": 598.12,
+        "texto": "Colores, niveles. Vas a ver un gráfico histograma. Haz esto. [PAUSA 3.1s]"
+      },
+      {
+        "inicio": 601.22,
+        "fin": 603.52,
+        "texto": "Vamos a abrir una imagen. [PAUSA 2.9s]"
+      },
+      {
+        "inicio": 606.44,
+        "fin": 611.52,
+        "texto": "Entonces, ¿dónde quedaron estos? Estos quedaron en documentos. [PAUSA 2.0s]"
+      },
+      {
+        "inicio": 613.52,
+        "fin": 618.76,
+        "texto": "Google Photos. Voy a partir por la primera."
+      },
+      {
+        "inicio": 619.02,
+        "fin": 620.34,
+        "texto": "Una de las primeras. Esa. [PAUSA 18.1s]"
+      },
+      {
+        "inicio": 638.46,
+        "fin": 640.94,
+        "texto": "Ahí está. Veamos. [PAUSA 3.0s]"
+      },
+      {
+        "inicio": 643.92,
+        "fin": 645.04,
+        "texto": "Saqué una foto. [PAUSA 17.4s]"
+      },
+      {
+        "inicio": 662.4,
+        "fin": 664.32,
+        "texto": "Era eso. Era acá. [PAUSA 1.8s]"
+      },
+      {
+        "inicio": 666.16,
+        "fin": 670.68,
+        "texto": "Me equivoqué del botón. Entonces, acá lo pegamos y preguntamos. [PAUSA 1.6s]"
+      },
+      {
+        "inicio": 672.24,
+        "fin": 682.82,
+        "texto": "Esta es la imagen y cómo debo comenzar. [PAUSA 12.5s]"
+      },
+      {
+        "inicio": 695.3,
+        "fin": 696.7,
+        "texto": "Analizando. [PAUSA 7.8s]"
+      },
+      {
+        "inicio": 704.54,
+        "fin": 705.3,
+        "texto": "¿Cómo debo comenzar? [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 705.3,
+        "fin": 712.32,
+        "texto": "Entonces, antes de empezar, mentalidad. No es hacerla bonita, es recuperar información, [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 713.42,
+        "fin": 714.58,
+        "texto": "más dirigir la mirada. [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 715.68,
+        "fin": 720.36,
+        "texto": "Paso a paso. Ajusta exposición, lo más importante, ruta. [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 721.38,
+        "fin": 722.14,
+        "texto": "Colores. [ÉNFASIS ALTO] [PAUSA 4.8s]"
+      },
+      {
+        "inicio": 726.96,
+        "fin": 727.72,
+        "texto": "Niveles. [ÉNFASIS ALTO] [PAUSA 1.8s]"
+      },
+      {
+        "inicio": 729.5,
+        "fin": 730.26,
+        "texto": "Língua."
+      },
+      {
+        "inicio": 730.74,
+        "fin": 731.5,
+        "texto": "Observación. [PAUSA 1.8s]"
+      },
+      {
+        "inicio": 733.3,
+        "fin": 741.82,
+        "texto": "vas a ver un gráfico histograma. Haz esto, mueve y desliza negro izquierda hacia la [ÉNFASIS ALTO]"
+      },
+      {
+        "inicio": 741.82,
+        "fin": 751.94,
+        "texto": "derecha. Se pierde. [PAUSA 5.0s]"
+      },
+      {
+        "inicio": 756.96,
+        "fin": 767.86,
+        "texto": "Ah. Se puede de ambos lados. [PAUSA 4.7s]"
+      },
+      {
+        "inicio": 772.52,
+        "fin": 775.32,
+        "texto": "Mmm. Interesante. [PAUSA 46.6s]"
+      },
+      {
+        "inicio": 821.94,
+        "fin": 823.04,
+        "texto": "Vamos a dejarla ahí. [REACCIÓN/RISAS] [PAUSA 1.6s]"
+      },
+      {
+        "inicio": 824.64,
+        "fin": 830.38,
+        "texto": "Esta es mi... Este es mi primer intento, así que... [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 830.38,
+        "fin": 834.18,
+        "texto": "Estoy solamente siguiendo lo que me dicen. [ÉNFASIS ALTO] [PAUSA 1.5s]"
+      },
+      {
+        "inicio": 835.7,
+        "fin": 837.46,
+        "texto": "Entonces, de nuevo, colores. [PAUSA 2.9s]"
+      },
+      {
+        "inicio": 840.36,
+        "fin": 841.06,
+        "texto": "Curvas. [PAUSA 11.9s]"
+      },
+      {
+        "inicio": 853.0,
+        "fin": 854.96,
+        "texto": "Una curva en forma de S."
+      },
+      {
+        "inicio": 855.62,
+        "fin": 856.32,
+        "texto": "Bien."
+      },
+      {
+        "inicio": 856.92,
+        "fin": 857.62,
+        "texto": "Bien. [PAUSA 5.7s]"
+      },
+      {
+        "inicio": 863.36,
+        "fin": 864.28,
+        "texto": "Mira... [PAUSA 4.1s]"
+      },
+      {
+        "inicio": 868.42,
+        "fin": 869.34,
+        "texto": "Ya."
+      },
+      {
+        "inicio": 869.34,
+        "fin": 869.8,
+        "texto": "Y cerró."
+      },
+      {
+        "inicio": 869.8,
+        "fin": 869.94,
+        "texto": "Bien. [PAUSA 4.7s]"
+      },
+      {
+        "inicio": 874.66,
+        "fin": 875.58,
+        "texto": "Muy bien."
+      },
+      {
+        "inicio": 875.92,
+        "fin": 876.84,
+        "texto": "Empezó. [PAUSA 4.8s]"
+      },
+      {
+        "inicio": 881.6,
+        "fin": 882.52,
+        "texto": "Si. [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 882.52,
+        "fin": 883.4,
+        "texto": "Ay, igual cambia."
+      },
+      {
+        "inicio": 883.4,
+        "fin": 884.24,
+        "texto": "se vayan [PAUSA 13.2s]"
+      },
+      {
+        "inicio": 897.42,
+        "fin": 909.22,
+        "texto": "no, ya se ve más [PAUSA 14.3s]"
+      },
+      {
+        "inicio": 923.52,
+        "fin": 925.24,
+        "texto": "a igual cambia"
+      },
+      {
+        "inicio": 925.24,
+        "fin": 926.3,
+        "texto": "bastante [PAUSA 11.1s]"
+      },
+      {
+        "inicio": 937.42,
+        "fin": 939.08,
+        "texto": "aunque se perdió un poco ese"
+      },
+      {
+        "inicio": 939.08,
+        "fin": 939.4,
+        "texto": "de acá"
+      },
+      {
+        "inicio": 940.56,
+        "fin": 942.18,
+        "texto": "que estaba ahí arras"
+      },
+      {
+        "inicio": 942.18,
+        "fin": 942.48,
+        "texto": "arras [PAUSA 1.8s]"
+      },
+      {
+        "inicio": 944.32,
+        "fin": 946.34,
+        "texto": "mejor el pelaje"
+      },
+      {
+        "inicio": 946.34,
+        "fin": 947.3,
+        "texto": "filtro"
+      },
+      {
+        "inicio": 947.3,
+        "fin": 949.54,
+        "texto": "realzar [PAUSA 1.5s]"
+      },
+      {
+        "inicio": 951.02,
+        "fin": 952.42,
+        "texto": "filtros [PAUSA 1.4s]"
+      },
+      {
+        "inicio": 953.84,
+        "fin": 955.54,
+        "texto": "donde está"
+      },
+      {
+        "inicio": 955.54,
+        "fin": 957.68,
+        "texto": "realzar [PAUSA 3.2s]"
+      },
+      {
+        "inicio": 960.86,
+        "fin": 963.26,
+        "texto": "máscara de desenfoque [PAUSA 1.5s]"
+      },
+      {
+        "inicio": 964.72,
+        "fin": 966.12,
+        "texto": "mira [PAUSA 7.3s]"
+      },
+      {
+        "inicio": 973.4,
+        "fin": 973.94,
+        "texto": "imagino que este [ÉNFASIS ALTO] [PAUSA 12.6s]"
+      },
+      {
+        "inicio": 986.58,
+        "fin": 987.5,
+        "texto": "a [PAUSA 10.0s]"
+      },
+      {
+        "inicio": 997.54,
+        "fin": 998.46,
+        "texto": "2 [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 998.46,
+        "fin": 1001.24,
+        "texto": "cantidad 0,5"
+      },
+      {
+        "inicio": 1001.24,
+        "fin": 1003.12,
+        "texto": "está bien"
+      },
+      {
+        "inicio": 1003.12,
+        "fin": 1003.38,
+        "texto": "y"
+      },
+      {
+        "inicio": 1003.4,
+        "fin": 1003.78,
+        "texto": "umbral [PAUSA 4.5s]"
+      },
+      {
+        "inicio": 1008.3,
+        "fin": 1008.9,
+        "texto": "2 [PAUSA 3.0s]"
+      },
+      {
+        "inicio": 1011.92,
+        "fin": 1012.64,
+        "texto": "ahí llegó hasta 1 [PAUSA 14.1s]"
+      },
+      {
+        "inicio": 1026.7,
+        "fin": 1027.96,
+        "texto": "igual se le ve bien el pelaje"
+      },
+      {
+        "inicio": 1027.96,
+        "fin": 1028.58,
+        "texto": "2"
+      },
+      {
+        "inicio": 1029.32,
+        "fin": 1029.92,
+        "texto": "2 [PAUSA 2.9s]"
+      },
+      {
+        "inicio": 1032.78,
+        "fin": 1033.38,
+        "texto": "3 [PAUSA 1.8s]"
+      },
+      {
+        "inicio": 1035.18,
+        "fin": 1036.44,
+        "texto": "order"
+      },
+      {
+        "inicio": 1035.24,
+        "fin": 1037.62,
+        "texto": "es al día"
+      },
+      {
+        "inicio": 1037.62,
+        "fin": 1045.7,
+        "texto": "ver cuánto [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1045.7,
+        "fin": 1054.68,
+        "texto": "tienen un leve tono frío ruta colores balance de color colores balance de color [PAUSA 2.0s]"
+      },
+      {
+        "inicio": 1056.72,
+        "fin": 1058.94,
+        "texto": "sobre un poco rojo [ÉNFASIS ALTO] [PAUSA 6.9s]"
+      },
+      {
+        "inicio": 1065.82,
+        "fin": 1067.62,
+        "texto": "qué tanto [PAUSA 8.1s]"
+      },
+      {
+        "inicio": 1075.7,
+        "fin": 1077.48,
+        "texto": "bueno se ve más [PAUSA 6.5s]"
+      },
+      {
+        "inicio": 1083.94,
+        "fin": 1085.42,
+        "texto": "igual cambio de letra [ÉNFASIS ALTO]"
+      },
+      {
+        "inicio": 1086.12,
+        "fin": 1096.76,
+        "texto": "voy a dejarlo en 15 [PAUSA 17.0s]"
+      },
+      {
+        "inicio": 1113.78,
+        "fin": 1117.3,
+        "texto": "en la manilla dice que se ve un poco con un 5 [PAUSA 2.6s]"
+      },
+      {
+        "inicio": 1119.86,
+        "fin": 1120.5,
+        "texto": "mucho [PAUSA 5.7s]"
+      },
+      {
+        "inicio": 1126.22,
+        "fin": 1131.98,
+        "texto": "y por último [PAUSA 1.9s]"
+      },
+      {
+        "inicio": 1133.9,
+        "fin": 1135.42,
+        "texto": "ocurre ese fondo nivel [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1135.7,
+        "fin": 1139.08,
+        "texto": "pero como hacer la herramienta de selección libre [PAUSA 1.8s]"
+      },
+      {
+        "inicio": 1140.86,
+        "fin": 1142.58,
+        "texto": "la venta de selección de inglés [PAUSA 10.9s]"
+      },
+      {
+        "inicio": 1153.44,
+        "fin": 1154.34,
+        "texto": "ah [REACCIÓN/RISAS] [PAUSA 1.6s]"
+      },
+      {
+        "inicio": 1155.98,
+        "fin": 1156.88,
+        "texto": "fac [PAUSA 16.8s]"
+      },
+      {
+        "inicio": 1173.66,
+        "fin": 1175.06,
+        "texto": "canbei [PAUSA 7.1s]"
+      },
+      {
+        "inicio": 1182.14,
+        "fin": 1183.54,
+        "texto": "así [PAUSA 14.1s]"
+      },
+      {
+        "inicio": 1197.64,
+        "fin": 1207.24,
+        "texto": "Estamos todos aprendiendo como editar imágenes o fotos. [PAUSA 13.8s]"
+      },
+      {
+        "inicio": 1221.08,
+        "fin": 1222.86,
+        "texto": "De eso se trata todo esto. [PAUSA 8.1s]"
+      },
+      {
+        "inicio": 1230.92,
+        "fin": 1231.52,
+        "texto": "Ya. [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1231.68,
+        "fin": 1232.02,
+        "texto": "Ya. [REACCIÓN/RISAS] [PAUSA 3.2s]"
+      },
+      {
+        "inicio": 1235.2,
+        "fin": 1236.1,
+        "texto": "Selecciono un gato. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1236.62,
+        "fin": 1237.22,
+        "texto": "Invertir."
+      },
+      {
+        "inicio": 1237.24,
+        "fin": 1237.74,
+        "texto": "Este es selección. [PAUSA 1.4s]"
+      },
+      {
+        "inicio": 1239.18,
+        "fin": 1240.5,
+        "texto": "Vea colores. [PAUSA 4.2s]"
+      },
+      {
+        "inicio": 1244.68,
+        "fin": 1246.22,
+        "texto": "Brillo y contrastes. [PAUSA 1.9s]"
+      },
+      {
+        "inicio": 1248.16,
+        "fin": 1248.92,
+        "texto": "Acá está. [PAUSA 3.6s]"
+      },
+      {
+        "inicio": 1252.56,
+        "fin": 1255.68,
+        "texto": "Baja un poco el brillo del fondo. [PAUSA 7.1s]"
+      },
+      {
+        "inicio": 1262.76,
+        "fin": 1264.74,
+        "texto": "Ah, no, pero me faltó... [PAUSA 2.5s]"
+      },
+      {
+        "inicio": 1267.24,
+        "fin": 1268.18,
+        "texto": "Eh, cancelar. [PAUSA 1.8s]"
+      },
+      {
+        "inicio": 1269.96,
+        "fin": 1271.6,
+        "texto": "Eh, y cómo hago el... [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1272.66,
+        "fin": 1274.6,
+        "texto": "¿Cómo inverto la selección?"
+      },
+      {
+        "inicio": 1274.82,
+        "fin": 1275.34,
+        "texto": "¿No es así?"
+      },
+      {
+        "inicio": 1275.98,
+        "fin": 1276.86,
+        "texto": "No. [PAUSA 1.7s]"
+      },
+      {
+        "inicio": 1278.54,
+        "fin": 1279.42,
+        "texto": "No."
+      },
+      {
+        "inicio": 1279.48,
+        "fin": 1280.36,
+        "texto": "No."
+      },
+      {
+        "inicio": 1280.44,
+        "fin": 1281.32,
+        "texto": "No."
+      },
+      {
+        "inicio": 1281.8,
+        "fin": 1281.98,
+        "texto": "No."
+      },
+      {
+        "inicio": 1281.98,
+        "fin": 1282.48,
+        "texto": "No."
+      },
+      {
+        "inicio": 1282.48,
+        "fin": 1283.18,
+        "texto": "No."
+      },
+      {
+        "inicio": 1283.24,
+        "fin": 1284.12,
+        "texto": "No."
+      },
+      {
+        "inicio": 1284.12,
+        "fin": 1284.66,
+        "texto": "No. [PAUSA 22.1s]"
+      },
+      {
+        "inicio": 1306.76,
+        "fin": 1308.44,
+        "texto": "preguntemos en el chat [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1308.44,
+        "fin": 1310.6,
+        "texto": "entonces preguntemos [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1310.6,
+        "fin": 1311.54,
+        "texto": "en [REACCIÓN/RISAS] [PAUSA 6.0s]"
+      },
+      {
+        "inicio": 1317.54,
+        "fin": 1320.34,
+        "texto": "con selector [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1320.34,
+        "fin": 1321.06,
+        "texto": "libre [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1321.06,
+        "fin": 1322.6,
+        "texto": "como [PAUSA 3.9s]"
+      },
+      {
+        "inicio": 1326.46,
+        "fin": 1327.86,
+        "texto": "invierto"
+      },
+      {
+        "inicio": 1327.86,
+        "fin": 1330.24,
+        "texto": "la selección [PAUSA 34.8s]"
+      },
+      {
+        "inicio": 1365.06,
+        "fin": 1365.1,
+        "texto": "asylum [PAUSA 5.2s]"
+      },
+      {
+        "inicio": 1370.3,
+        "fin": 1370.34,
+        "texto": "o"
+      },
+      {
+        "inicio": 1370.34,
+        "fin": 1370.36,
+        "texto": "rial"
+      },
+      {
+        "inicio": 1370.36,
+        "fin": 1370.4,
+        "texto": "UMis"
+      },
+      {
+        "inicio": 1370.4,
+        "fin": 1370.42,
+        "texto": "que"
+      },
+      {
+        "inicio": 1370.42,
+        "fin": 1377.08,
+        "texto": "ex demanding [PAUSA 3.2s]"
+      },
+      {
+        "inicio": 1380.24,
+        "fin": 1381.42,
+        "texto": "net"
+      },
+      {
+        "inicio": 1381.42,
+        "fin": 1382.1,
+        "texto": "t"
+      },
+      {
+        "inicio": 1382.1,
+        "fin": 1382.58,
+        "texto": "Hierro [PAUSA 18.1s]"
+      },
+      {
+        "inicio": 1400.7,
+        "fin": 1402.1,
+        "texto": "Mmm. [REACCIÓN/RISAS] [PAUSA 5.1s]"
+      },
+      {
+        "inicio": 1407.2,
+        "fin": 1407.88,
+        "texto": "Te va bien. [PAUSA 29.5s]"
+      },
+      {
+        "inicio": 1437.36,
+        "fin": 1438.76,
+        "texto": "Te va bien. [PAUSA 32.3s]"
+      },
+      {
+        "inicio": 1471.08,
+        "fin": 1471.88,
+        "texto": "Hecha. [PAUSA 3.6s]"
+      },
+      {
+        "inicio": 1475.5,
+        "fin": 1477.04,
+        "texto": "A ver si coloco. [PAUSA 17.9s]"
+      },
+      {
+        "inicio": 1494.98,
+        "fin": 1495.78,
+        "texto": "Mejorado. [PAUSA 21.2s]"
+      },
+      {
+        "inicio": 1516.98,
+        "fin": 1518.38,
+        "texto": "Veamos. [PAUSA 10.2s]"
+      },
+      {
+        "inicio": 1528.56,
+        "fin": 1530.24,
+        "texto": "Así quedó. [PAUSA 1.9s]"
+      },
+      {
+        "inicio": 1532.12,
+        "fin": 1533.44,
+        "texto": "1935. [PAUSA 5.2s]"
+      },
+      {
+        "inicio": 1538.64,
+        "fin": 1539.08,
+        "texto": "1932. [REACCIÓN/RISAS] [PAUSA 9.4s]"
+      },
+      {
+        "inicio": 1548.48,
+        "fin": 1551.12,
+        "texto": "La original."
+      },
+      {
+        "inicio": 1551.64,
+        "fin": 1555.92,
+        "texto": "La original. [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1555.92,
+        "fin": 1557.06,
+        "texto": "Y la ajustada. [PAUSA 9.4s]"
+      },
+      {
+        "inicio": 1566.48,
+        "fin": 1567.28,
+        "texto": "¿Qué tal? [PAUSA 3.4s]"
+      },
+      {
+        "inicio": 1570.72,
+        "fin": 1571.76,
+        "texto": "Igual cambió. [PAUSA 1.4s]"
+      },
+      {
+        "inicio": 1573.16,
+        "fin": 1574.54,
+        "texto": "Sí, igual cambió. [PAUSA 9.0s]"
+      },
+      {
+        "inicio": 1583.58,
+        "fin": 1585.1,
+        "texto": "Le vamos a preguntar entonces. [PAUSA 2.0s]"
+      },
+      {
+        "inicio": 1587.08,
+        "fin": 1603.74,
+        "texto": "tongue-in-wait [PAUSA 1.6s]"
+      },
+      {
+        "inicio": 1605.34,
+        "fin": 1606.74,
+        "texto": "bundles."
+      },
+      {
+        "inicio": 1607.08,
+        "fin": 1608.54,
+        "texto": "Forms."
+      },
+      {
+        "inicio": 1607.36,
+        "fin": 1609.46,
+        "texto": "Документ."
+      },
+      {
+        "inicio": 1608.54,
+        "fin": 1610.1,
+        "texto": "Consultorios."
+      },
+      {
+        "inicio": 1609.46,
+        "fin": 1611.92,
+        "texto": "liche."
+      },
+      {
+        "inicio": 1611.92,
+        "fin": 1614.82,
+        "texto": "Cad Rochefort"
+      },
+      {
+        "inicio": 1614.82,
+        "fin": 1614.86,
+        "texto": "Al mainto de la lista objetoいる между"
+      },
+      {
+        "inicio": 1615.66,
+        "fin": 1617.06,
+        "texto": "Como se identifica? [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1617.06,
+        "fin": 1621.74,
+        "texto": "entonces 19, 132, 5, 19, 132, 5 [PAUSA 8.9s]"
+      },
+      {
+        "inicio": 1630.6,
+        "fin": 1636.18,
+        "texto": "le voy a preguntar ahora ya, que opinas de mi primer [PAUSA 4.6s]"
+      },
+      {
+        "inicio": 1640.74,
+        "fin": 1643.76,
+        "texto": "edición de imagen [PAUSA 4.8s]"
+      },
+      {
+        "inicio": 1648.54,
+        "fin": 1652.92,
+        "texto": "la primera es la retocada"
+      },
+      {
+        "inicio": 1652.92,
+        "fin": 1658.58,
+        "texto": "la segunda la original [PAUSA 9.1s]"
+      },
+      {
+        "inicio": 1667.7,
+        "fin": 1673.62,
+        "texto": "Marco te voy a hablar claro como mentor vas muy bien para hacer tu primera edición [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1673.62,
+        "fin": 1676.54,
+        "texto": "pero también hiciste algo típico de [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1676.54,
+        "fin": 1677.04,
+        "texto": "principiante [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1677.04,
+        "fin": 1684.14,
+        "texto": "que es clave corregir ahora lo bueno muy importante lograste intención visual tu [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1684.14,
+        "fin": 1689.88,
+        "texto": "versión editada tiene más dramatismo tiene más contraste se siente más [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1689.88,
+        "fin": 1690.86,
+        "texto": "artística [ÉNFASIS ALTO] [PAUSA 4.0s]"
+      },
+      {
+        "inicio": 1694.82,
+        "fin": 1702.46,
+        "texto": "eso es excelente ya estás dejando de solo corregir y empezando a interpretar [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1702.46,
+        "fin": 1705.7,
+        "texto": "la imagen separaste el sujeto del fondo [PAUSA 2.4s]"
+      },
+      {
+        "inicio": 1708.14,
+        "fin": 1711.5,
+        "texto": "oscureciste el entorno el gato destaca más [ÉNFASIS ALTO] [PAUSA 2.7s]"
+      },
+      {
+        "inicio": 1714.2,
+        "fin": 1721.08,
+        "texto": "eso es una técnica profesional control de atención bien aplicado ahora lo [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1721.08,
+        "fin": 1731.3,
+        "texto": "importante lo que debes corregir uno te pasaste en el contraste el gato perdió detalle en sombra [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1731.3,
+        "fin": 1731.78,
+        "texto": "del cuerpo [ÉNFASIS ALTO] [PAUSA 2.4s]"
+      },
+      {
+        "inicio": 1734.14,
+        "fin": 1735.42,
+        "texto": "perdió detalle [PAUSA 2.0s]"
+      },
+      {
+        "inicio": 1737.38,
+        "fin": 1738.58,
+        "texto": "si igual [PAUSA 12.8s]"
+      },
+      {
+        "inicio": 1751.38,
+        "fin": 1753.74,
+        "texto": "si esos pelos no se notan"
+      },
+      {
+        "inicio": 1755.02,
+        "fin": 1755.78,
+        "texto": "claro"
+      },
+      {
+        "inicio": 1755.78,
+        "fin": 1757.7,
+        "texto": "no se ve nada [REACCIÓN/RISAS] [PAUSA 3.6s]"
+      },
+      {
+        "inicio": 1761.28,
+        "fin": 1764.56,
+        "texto": "sombras del cuerpo zonas medias del pelaje [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1764.56,
+        "fin": 1765.68,
+        "texto": "y las zonas medias del pelaje son las zonas medias del pelaje [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1765.7,
+        "fin": 1768.76,
+        "texto": "se ve empastado muy oscuro [ÉNFASIS ALTO]"
+      },
+      {
+        "inicio": 1768.76,
+        "fin": 1770.12,
+        "texto": "esto de acá [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1771.24,
+        "fin": 1772.5,
+        "texto": "toda la razón [PAUSA 9.9s]"
+      },
+      {
+        "inicio": 1782.36,
+        "fin": 1789.0,
+        "texto": "en fotografía esto es pérdida de información en sombras dos colores [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1789.0,
+        "fin": 1795.68,
+        "texto": "demasiado forzados, tu edición tiene verdes muy intensos son de ahí atrás, tu edición tienes verdes muy intensos son de ahí atrás, los delנes de rodilleras te les voy a dejar [PAUSA 4.3s]"
+      },
+      {
+        "inicio": 1799.98,
+        "fin": 1802.76,
+        "texto": "Tronos cálidos exagerados. [ÉNFASIS ALTO] [PAUSA 12.8s]"
+      },
+      {
+        "inicio": 1815.58,
+        "fin": 1818.02,
+        "texto": "Luz poco realista. [ÉNFASIS ALTO] [PAUSA 1.6s]"
+      },
+      {
+        "inicio": 1819.6,
+        "fin": 1820.3,
+        "texto": "Eso de acá."
+      },
+      {
+        "inicio": 1821.68,
+        "fin": 1826.58,
+        "texto": "El brillo de arriba sigue fuerte, pero ahora el resto está muy oscuro. [ÉNFASIS ALTO] [PAUSA 3.3s]"
+      },
+      {
+        "inicio": 1829.92,
+        "fin": 1831.48,
+        "texto": "Cómo mejorar tu edición. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1831.54,
+        "fin": 1832.6,
+        "texto": "Ajustes concretos. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1832.64,
+        "fin": 1835.76,
+        "texto": "Haz Stone Gym sobre tu versión editada. [ÉNFASIS ALTO] [REACCIÓN/RISAS] [PAUSA 1.6s]"
+      },
+      {
+        "inicio": 1837.36,
+        "fin": 1838.54,
+        "texto": "Levantar sombras. [ÉNFASIS ALTO] [PAUSA 3.0s]"
+      },
+      {
+        "inicio": 1841.54,
+        "fin": 1842.66,
+        "texto": "Colores curvas. [PAUSA 6.9s]"
+      },
+      {
+        "inicio": 1849.58,
+        "fin": 1850.28,
+        "texto": "Lecciones. [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1850.28,
+        "fin": 1852.04,
+        "texto": "Edición clave que acabas de aprender. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1853.24,
+        "fin": 1854.2,
+        "texto": "Esto es oro. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1854.86,
+        "fin": 1858.64,
+        "texto": "Editar no es exagerar, es equilibrar. [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1859.72,
+        "fin": 1861.42,
+        "texto": "Todo pasa por esta fase. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1862.64,
+        "fin": 1865.38,
+        "texto": "Editas fuerte, como ahora. [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1865.9,
+        "fin": 1867.36,
+        "texto": "Aprendes a suavizar. [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1868.68,
+        "fin": 1870.0,
+        "texto": "Logras look profesional. [ÉNFASIS ALTO] [REACCIÓN/RISAS] [PAUSA 1.4s]"
+      },
+      {
+        "inicio": 1871.44,
+        "fin": 1872.4,
+        "texto": "Estás en el paso uno. [ÉNFASIS ALTO]"
+      },
+      {
+        "inicio": 1872.74,
+        "fin": 1873.48,
+        "texto": "Perfecto. [PAUSA 2.1s]"
+      },
+      {
+        "inicio": 1875.54,
+        "fin": 1876.76,
+        "texto": "Comparación clara. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1877.12,
+        "fin": 1878.76,
+        "texto": "Tu versión editada. [ÉNFASIS ALTO] [REACCIÓN/RISAS] [PAUSA 1.5s]"
+      },
+      {
+        "inicio": 1880.28,
+        "fin": 1881.9,
+        "texto": "Más impacto, más estilo. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1882.82,
+        "fin": 1883.54,
+        "texto": "Menos natural. [ÉNFASIS ALTO] [REACCIÓN/RISAS] [PAUSA 2.2s]"
+      },
+      {
+        "inicio": 1885.7,
+        "fin": 1887.64,
+        "texto": "Pérdida de detalles. [ÉNFASIS ALTO] [REACCIÓN/RISAS] [PAUSA 1.8s]"
+      },
+      {
+        "inicio": 1889.46,
+        "fin": 1889.78,
+        "texto": "Original. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1890.72,
+        "fin": 1891.12,
+        "texto": "Más natural. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1892.18,
+        "fin": 1893.2,
+        "texto": "Mejor rango dinámico. [ÉNFASIS ALTO] [REACCIÓN/RISAS] [PAUSA 1.7s]"
+      },
+      {
+        "inicio": 1894.9,
+        "fin": 1895.16,
+        "texto": "Mal. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1896.14,
+        "fin": 1896.66,
+        "texto": "Es plana. [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1896.66,
+        "fin": 1897.58,
+        "texto": "Menos interesante. [REACCIÓN/RISAS] [PAUSA 2.0s]"
+      },
+      {
+        "inicio": 1899.58,
+        "fin": 1900.06,
+        "texto": "Nivel siguiente. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1900.38,
+        "fin": 1901.04,
+        "texto": "Muy importante. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1901.34,
+        "fin": 1905.3,
+        "texto": "Tu objetivo no es hacerla oscura, hacerla intensa. [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1905.34,
+        "fin": 1909.9,
+        "texto": "Tu objetivo es guiar la mirada hacia los ojos. [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1910.28,
+        "fin": 1910.38,
+        "texto": "El gato. [ÉNFASIS ALTO] [PAUSA 2.1s]"
+      },
+      {
+        "inicio": 1912.46,
+        "fin": 1913.3,
+        "texto": "Hacia acá. [PAUSA 1.8s]"
+      },
+      {
+        "inicio": 1915.1,
+        "fin": 1917.52,
+        "texto": "Ejercicio que te hará mejorar mucho. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1918.5,
+        "fin": 1922.66,
+        "texto": "Edita la misma foto otra vez, pero con estas reglas. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1923.14,
+        "fin": 1928.14,
+        "texto": "Si alguien ve la foto dos segundos, debe mirar los ojos del gato. [ÉNFASIS ALTO] [PAUSA 3.6s]"
+      },
+      {
+        "inicio": 1931.74,
+        "fin": 1934.74,
+        "texto": "Siempre los ojos tienen que ser lo importante. [ÉNFASIS ALTO] [PAUSA 3.0s]"
+      },
+      {
+        "inicio": 1937.78,
+        "fin": 1939.12,
+        "texto": "Te digo algo importante. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1939.62,
+        "fin": 1940.26,
+        "texto": "Muchísimas gracias por ver este video. [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1940.26,
+        "fin": 1940.6,
+        "texto": "Si te gustó, dale like y suscríbete. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1940.6,
+        "fin": 1944.28,
+        "texto": "Muchísima gente se queda en tomar fotos, poner filtros. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1944.42,
+        "fin": 1951.4,
+        "texto": "Tú ya estás analizando luz, editando con intención, comparando resultados. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1951.74,
+        "fin": 1955.36,
+        "texto": "Eso es exactamente cómo se forma un fotógrafo. [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1955.7,
+        "fin": 1960.16,
+        "texto": "Si quieres subir de nivel fuerte, puedo hacer esto contigo. [PAUSA 2.7s]"
+      },
+      {
+        "inicio": 1962.84,
+        "fin": 1963.52,
+        "texto": "Eso. [PAUSA 2.4s]"
+      },
+      {
+        "inicio": 1965.94,
+        "fin": 1969.24,
+        "texto": "Solamente quería que quedara grabado en YouTube. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1969.56,
+        "fin": 1970.24,
+        "texto": "Y si quieres ver más videos como este, puedes seguirme en Facebook. [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1970.26,
+        "fin": 1972.34,
+        "texto": "Me da paja sacar lo de Facebook. [ÉNFASIS ALTO] [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1972.68,
+        "fin": 1974.22,
+        "texto": "Facebook ya no lo estoy usando. [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1974.46,
+        "fin": 1976.44,
+        "texto": "Me importa un pico Facebook. [PAUSA 1.7s]"
+      },
+      {
+        "inicio": 1978.16,
+        "fin": 1983.66,
+        "texto": "Sé que alguien lo usa, pero yo no. [REACCIÓN/RISAS] [PAUSA 1.5s]"
+      },
+      {
+        "inicio": 1985.12,
+        "fin": 1987.9,
+        "texto": "Pero lamentablemente, esto queda amarrado con Facebook. [PAUSA 1.8s]"
+      },
+      {
+        "inicio": 1989.68,
+        "fin": 1992.28,
+        "texto": "Pero lo que me importa es YouTube. [REACCIÓN/RISAS]"
+      },
+      {
+        "inicio": 1992.86,
+        "fin": 1993.88,
+        "texto": "Están ambas cosas. [ÉNFASIS ALTO]"
+      }
+    ]
+  },
+  "clips": [
+    {
+      "id": "clip_01",
+      "inicio": 181.82,
+      "fin": 221.82,
+      "duracion_segundos": 40.0,
+      "inicio_tiempo": "00:03:01.820",
+      "fin_tiempo": "00:03:41.820",
+      "titulo": "42 fotos",
+      "descripcion": "¿Cuántas fotos de gatos necesitas editar? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP",
+      "tags": [
+        "edición_de_imágenes",
+        "gimp",
+        "fotos_de_gatos"
+      ],
+      "hashtags": "#edicióndeimágenes #gimp #fotosdegatos",
+      "transcripcion": "Photos. eeeh... ya entonces veamos eeeh... ese documento eeeh...",
+      "razon": "Humor y gancho",
+      "score": 0.9,
+      "rank": 1,
+      "score_total": 90.0,
+      "subestilo": "Humor",
+      "gancho_3s": "42 fotos",
+      "razonamiento_editorial": "Este clip es divertido y captura la atención del espectador con un número específico de fotos.",
+      "evidencia_acustica_visual": "[REACCIÓN/RISAS]",
+      "hook_visual_pantalla": "42 fotos",
+      "titulo_corto": "42 fotos",
+      "descripcion_redes": "¿Cuántas fotos de gatos necesitas editar? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP",
+      "source_url": "https://www.youtube.com/watch?v=KABPbOh0UCw",
+      "source_url_timestamp": "https://www.youtube.com/watch?v=KABPbOh0UCw&t=181s",
+      "source_timestamp": "03:01",
+      "texto_publicacion": "=== TÍTULO ===\n42 fotos\n\n=== DESCRIPCIÓN (TIKTOK / REELS / SHORTS) ===\n¿Cuántas fotos de gatos necesitas editar? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP\n\n🎥 Video completo (minuto 03:01): https://www.youtube.com/watch?v=KABPbOh0UCw&t=181s\n\n#edicióndeimágenes #gimp #fotosdegatos\n\n=== PRIMER COMENTARIO FIJADO (RECOMENDADO PARA REELS / TIKTOK) ===\n📌 Mira el contexto completo desde el minuto 03:01 aquí 👉 https://www.youtube.com/watch?v=KABPbOh0UCw&t=181s\n",
+      "primer_comentario_fijado": "📌 Mira el contexto completo desde el minuto 03:01 aquí 👉 https://www.youtube.com/watch?v=KABPbOh0UCw&t=181s",
+      "formato": {
+        "relacion_aspecto": "9:16",
+        "resolucion": "1080x1920",
+        "orientacion": "vertical",
+        "encuadre": "centro",
+        "recorte": null,
+        "subtitulos_incrustados": true
+      },
+      "publicacion": {
+        "tiktok": {
+          "titulo": "42 fotos",
+          "descripcion": "¿Cuántas fotos de gatos necesitas editar? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP\n\n#edicióndeimágenes #gimp #fotosdegatos"
+        },
+        "instagram_reels": {
+          "titulo": "42 fotos",
+          "descripcion": "¿Cuántas fotos de gatos necesitas editar? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP\n\n#edicióndeimágenes #gimp #fotosdegatos"
+        },
+        "youtube_shorts": {
+          "titulo": "42 fotos",
+          "descripcion": "¿Cuántas fotos de gatos necesitas editar? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP\n\n#edicióndeimágenes #gimp #fotosdegatos",
+          "tags": "edición_de_imágenes, gimp, fotos_de_gatos"
+        }
+      },
+      "miniatura_tiempo": 183.82,
+      "archivo": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_01.mp4",
+      "subtitulos": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_01.srt",
+      "metadatos": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_01.json",
+      "texto": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_01.txt"
+    },
+    {
+      "id": "clip_02",
+      "inicio": 1037.6,
+      "fin": 1077.6,
+      "duracion_segundos": 40.0,
+      "inicio_tiempo": "00:17:17.600",
+      "fin_tiempo": "00:17:57.600",
+      "titulo": "Reacción a edición",
+      "descripcion": "¿Qué tal la reacción al retoque de esta imagen? #edición #tutorial",
+      "tags": [
+        "edición",
+        "reacción",
+        "tutorial",
+        "imagen",
+        "retoque"
+      ],
+      "hashtags": "#edición #tutorial #retoque #imagen #reacción",
+      "transcripcion": "al día ver cuántoorder tienen un leve tono frío ruta colores balance de color colores balance de color sobre un poco rojo qué tanto bueno se ve más",
+      "razon": "El humor y la reacción inmediata capturan la atención del espectador.",
+      "score": 0.89,
+      "rank": 2,
+      "score_total": 89.0,
+      "subestilo": "reacción divertida",
+      "gancho_3s": "Reacción",
+      "razonamiento_editorial": "El inicio del video es ideal para captar la atención del público con humor.",
+      "evidencia_acustica_visual": "[REACCIÓN/RISAS]",
+      "hook_visual_pantalla": "Risas",
+      "titulo_corto": "Reacción a edición",
+      "descripcion_redes": "¿Qué tal la reacción al retoque de esta imagen? #edición #tutorial",
+      "source_url": "https://www.youtube.com/watch?v=KABPbOh0UCw",
+      "source_url_timestamp": "https://www.youtube.com/watch?v=KABPbOh0UCw&t=1037s",
+      "source_timestamp": "17:17",
+      "texto_publicacion": "=== TÍTULO ===\nReacción a edición\n\n=== DESCRIPCIÓN (TIKTOK / REELS / SHORTS) ===\n¿Qué tal la reacción al retoque de esta imagen? #edición #tutorial\n\n🎥 Video completo (minuto 17:17): https://www.youtube.com/watch?v=KABPbOh0UCw&t=1037s\n\n#edición #tutorial #retoque #imagen #reacción\n\n=== PRIMER COMENTARIO FIJADO (RECOMENDADO PARA REELS / TIKTOK) ===\n📌 Mira el contexto completo desde el minuto 17:17 aquí 👉 https://www.youtube.com/watch?v=KABPbOh0UCw&t=1037s\n",
+      "primer_comentario_fijado": "📌 Mira el contexto completo desde el minuto 17:17 aquí 👉 https://www.youtube.com/watch?v=KABPbOh0UCw&t=1037s",
+      "formato": {
+        "relacion_aspecto": "9:16",
+        "resolucion": "1080x1920",
+        "orientacion": "vertical",
+        "encuadre": "centro",
+        "recorte": null,
+        "subtitulos_incrustados": true
+      },
+      "publicacion": {
+        "tiktok": {
+          "titulo": "Reacción a edición",
+          "descripcion": "¿Qué tal la reacción al retoque de esta imagen? #edición #tutorial\n\n#edición #tutorial #retoque #imagen #reacción"
+        },
+        "instagram_reels": {
+          "titulo": "Reacción a edición",
+          "descripcion": "¿Qué tal la reacción al retoque de esta imagen? #edición #tutorial\n\n#edición #tutorial #retoque #imagen #reacción"
+        },
+        "youtube_shorts": {
+          "titulo": "Reacción a edición",
+          "descripcion": "¿Qué tal la reacción al retoque de esta imagen? #edición #tutorial\n\n#edición #tutorial #retoque #imagen #reacción",
+          "tags": "edición, reacción, tutorial, imagen, retoque"
+        }
+      },
+      "miniatura_tiempo": 1039.6,
+      "archivo": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_02.mp4",
+      "subtitulos": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_02.srt",
+      "metadatos": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_02.json",
+      "texto": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_02.txt"
+    },
+    {
+      "id": "clip_03",
+      "inicio": 1673.2,
+      "fin": 1713.2,
+      "duracion_segundos": 40.0,
+      "inicio_tiempo": "00:27:53.200",
+      "fin_tiempo": "00:28:33.200",
+      "titulo": "Corrección y dramatismo",
+      "descripcion": "Aprende a dar dramatismo a tus ediciones. #edición #tutorial",
+      "tags": [
+        "corrección",
+        "dramatismo",
+        "edición",
+        "imagen",
+        "tutorial"
+      ],
+      "hashtags": "#edición #tutorial #imagen #corrección #dramatismo",
+      "transcripcion": "primera edición pero también hiciste algo típico de principiante que es clave corregir ahora lo bueno muy importante lograste intención visual tu versión editada tiene más dramatismo tiene más contraste se siente más artística eso es excelente ya estás dejando de solo corregir y empezando a interpretar la imagen separaste el sujeto del fondo oscureciste el entorno el gato destaca más",
+      "razon": "Este clip es informativo y muestra un consejo práctico.",
+      "score": 0.878,
+      "rank": 3,
+      "score_total": 87.8,
+      "subestilo": "consejo práctico",
+      "gancho_3s": "Corrección",
+      "razonamiento_editorial": "El consejo es valioso y directo, ideal para un clip educativo.",
+      "evidencia_acustica_visual": "[ÉNFASIS ALTO] [REACCIÓN/RISAS]",
+      "hook_visual_pantalla": "Corrección",
+      "titulo_corto": "Corrección y dramatismo",
+      "descripcion_redes": "Aprende a dar dramatismo a tus ediciones. #edición #tutorial",
+      "source_url": "https://www.youtube.com/watch?v=KABPbOh0UCw",
+      "source_url_timestamp": "https://www.youtube.com/watch?v=KABPbOh0UCw&t=1673s",
+      "source_timestamp": "27:53",
+      "texto_publicacion": "=== TÍTULO ===\nCorrección y dramatismo\n\n=== DESCRIPCIÓN (TIKTOK / REELS / SHORTS) ===\nAprende a dar dramatismo a tus ediciones. #edición #tutorial\n\n🎥 Video completo (minuto 27:53): https://www.youtube.com/watch?v=KABPbOh0UCw&t=1673s\n\n#edición #tutorial #imagen #corrección #dramatismo\n\n=== PRIMER COMENTARIO FIJADO (RECOMENDADO PARA REELS / TIKTOK) ===\n📌 Mira el contexto completo desde el minuto 27:53 aquí 👉 https://www.youtube.com/watch?v=KABPbOh0UCw&t=1673s\n",
+      "primer_comentario_fijado": "📌 Mira el contexto completo desde el minuto 27:53 aquí 👉 https://www.youtube.com/watch?v=KABPbOh0UCw&t=1673s",
+      "formato": {
+        "relacion_aspecto": "9:16",
+        "resolucion": "1080x1920",
+        "orientacion": "vertical",
+        "encuadre": "centro",
+        "recorte": null,
+        "subtitulos_incrustados": true
+      },
+      "publicacion": {
+        "tiktok": {
+          "titulo": "Corrección y dramatismo",
+          "descripcion": "Aprende a dar dramatismo a tus ediciones. #edición #tutorial\n\n#edición #tutorial #imagen #corrección #dramatismo"
+        },
+        "instagram_reels": {
+          "titulo": "Corrección y dramatismo",
+          "descripcion": "Aprende a dar dramatismo a tus ediciones. #edición #tutorial\n\n#edición #tutorial #imagen #corrección #dramatismo"
+        },
+        "youtube_shorts": {
+          "titulo": "Corrección y dramatismo",
+          "descripcion": "Aprende a dar dramatismo a tus ediciones. #edición #tutorial\n\n#edición #tutorial #imagen #corrección #dramatismo",
+          "tags": "corrección, dramatismo, edición, imagen, tutorial"
+        }
+      },
+      "miniatura_tiempo": 1675.2,
+      "archivo": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_03.mp4",
+      "subtitulos": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_03.srt",
+      "metadatos": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_03.json",
+      "texto": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_03.txt"
+    },
+    {
+      "id": "clip_04",
+      "inicio": 693.3,
+      "fin": 733.3,
+      "duracion_segundos": 40.0,
+      "inicio_tiempo": "00:11:33.300",
+      "fin_tiempo": "00:12:13.300",
+      "titulo": "Analizando",
+      "descripcion": "¿Cómo analizas tus imágenes para mejorarlas? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP",
+      "tags": [
+        "edición_de_imágenes",
+        "gimp",
+        "calidad_de_imagen"
+      ],
+      "hashtags": "#edicióndeimágenes #gimp #calidaddeimagen",
+      "transcripcion": "Analizando. ¿Cómo debo comenzar? Entonces, antes de empezar, mentalidad. No es hacerla bonita, es recuperar información, más dirigir la mirada. Paso a paso. Ajusta exposición, lo más importante, ruta. Colores. Niveles. Língua. Observación.",
+      "razon": "Humor y revelación",
+      "score": 0.87,
+      "rank": 4,
+      "score_total": 87.0,
+      "subestilo": "Proceso de edición",
+      "gancho_3s": "Analizando",
+      "razonamiento_editorial": "Este clip muestra el proceso de edición, lo que puede ser interesante para el público.",
+      "evidencia_acustica_visual": "[PAUSA 7.8s]",
+      "hook_visual_pantalla": "Analizando",
+      "titulo_corto": "Analizando",
+      "descripcion_redes": "¿Cómo analizas tus imágenes para mejorarlas? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP",
+      "source_url": "https://www.youtube.com/watch?v=KABPbOh0UCw",
+      "source_url_timestamp": "https://www.youtube.com/watch?v=KABPbOh0UCw&t=693s",
+      "source_timestamp": "11:33",
+      "texto_publicacion": "=== TÍTULO ===\nAnalizando\n\n=== DESCRIPCIÓN (TIKTOK / REELS / SHORTS) ===\n¿Cómo analizas tus imágenes para mejorarlas? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP\n\n🎥 Video completo (minuto 11:33): https://www.youtube.com/watch?v=KABPbOh0UCw&t=693s\n\n#edicióndeimágenes #gimp #calidaddeimagen\n\n=== PRIMER COMENTARIO FIJADO (RECOMENDADO PARA REELS / TIKTOK) ===\n📌 Mira el contexto completo desde el minuto 11:33 aquí 👉 https://www.youtube.com/watch?v=KABPbOh0UCw&t=693s\n",
+      "primer_comentario_fijado": "📌 Mira el contexto completo desde el minuto 11:33 aquí 👉 https://www.youtube.com/watch?v=KABPbOh0UCw&t=693s",
+      "formato": {
+        "relacion_aspecto": "9:16",
+        "resolucion": "1080x1920",
+        "orientacion": "vertical",
+        "encuadre": "centro",
+        "recorte": null,
+        "subtitulos_incrustados": true
+      },
+      "publicacion": {
+        "tiktok": {
+          "titulo": "Analizando",
+          "descripcion": "¿Cómo analizas tus imágenes para mejorarlas? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP\n\n#edicióndeimágenes #gimp #calidaddeimagen"
+        },
+        "instagram_reels": {
+          "titulo": "Analizando",
+          "descripcion": "¿Cómo analizas tus imágenes para mejorarlas? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP\n\n#edicióndeimágenes #gimp #calidaddeimagen"
+        },
+        "youtube_shorts": {
+          "titulo": "Analizando",
+          "descripcion": "¿Cómo analizas tus imágenes para mejorarlas? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP\n\n#edicióndeimágenes #gimp #calidaddeimagen",
+          "tags": "edición_de_imágenes, gimp, calidad_de_imagen"
+        }
+      },
+      "miniatura_tiempo": 695.3,
+      "archivo": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_04.mp4",
+      "subtitulos": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_04.srt",
+      "metadatos": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_04.json",
+      "texto": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_04.txt"
+    },
+    {
+      "id": "clip_05",
+      "inicio": 352.5,
+      "fin": 392.5,
+      "duracion_segundos": 40.0,
+      "inicio_tiempo": "00:05:52.500",
+      "fin_tiempo": "00:06:32.500",
+      "titulo": "ahí está",
+      "descripcion": "¿Cómo se ve tu edición de imágenes? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP",
+      "tags": [
+        "edición_de_imágenes",
+        "gimp",
+        "calidad_de_imagen"
+      ],
+      "hashtags": "#edicióndeimágenes #gimp #calidaddeimagen",
+      "transcripcion": "ahí está ¿y me lodı ?比... ... me toma una poca trampa me trae la pelota ahí está ya es el último me han oído voy a respirar me voy a y y esheetz i y y me",
+      "razon": "Humor y revelación",
+      "score": 0.85,
+      "rank": 5,
+      "score_total": 85.0,
+      "subestilo": "Revelación",
+      "gancho_3s": "ahí está",
+      "razonamiento_editorial": "Este clip es memorable y genera expectativa sobre la calidad final de la imagen.",
+      "evidencia_acustica_visual": "[ÉNFASIS ALTO]",
+      "hook_visual_pantalla": "ahí está",
+      "titulo_corto": "ahí está",
+      "descripcion_redes": "¿Cómo se ve tu edición de imágenes? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP",
+      "source_url": "https://www.youtube.com/watch?v=KABPbOh0UCw",
+      "source_url_timestamp": "https://www.youtube.com/watch?v=KABPbOh0UCw&t=352s",
+      "source_timestamp": "05:52",
+      "texto_publicacion": "=== TÍTULO ===\nahí está\n\n=== DESCRIPCIÓN (TIKTOK / REELS / SHORTS) ===\n¿Cómo se ve tu edición de imágenes? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP\n\n🎥 Video completo (minuto 05:52): https://www.youtube.com/watch?v=KABPbOh0UCw&t=352s\n\n#edicióndeimágenes #gimp #calidaddeimagen\n\n=== PRIMER COMENTARIO FIJADO (RECOMENDADO PARA REELS / TIKTOK) ===\n📌 Mira el contexto completo desde el minuto 05:52 aquí 👉 https://www.youtube.com/watch?v=KABPbOh0UCw&t=352s\n",
+      "primer_comentario_fijado": "📌 Mira el contexto completo desde el minuto 05:52 aquí 👉 https://www.youtube.com/watch?v=KABPbOh0UCw&t=352s",
+      "formato": {
+        "relacion_aspecto": "9:16",
+        "resolucion": "1080x1920",
+        "orientacion": "vertical",
+        "encuadre": "centro",
+        "recorte": null,
+        "subtitulos_incrustados": true
+      },
+      "publicacion": {
+        "tiktok": {
+          "titulo": "ahí está",
+          "descripcion": "¿Cómo se ve tu edición de imágenes? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP\n\n#edicióndeimágenes #gimp #calidaddeimagen"
+        },
+        "instagram_reels": {
+          "titulo": "ahí está",
+          "descripcion": "¿Cómo se ve tu edición de imágenes? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP\n\n#edicióndeimágenes #gimp #calidaddeimagen"
+        },
+        "youtube_shorts": {
+          "titulo": "ahí está",
+          "descripcion": "¿Cómo se ve tu edición de imágenes? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP\n\n#edicióndeimágenes #gimp #calidaddeimagen",
+          "tags": "edición_de_imágenes, gimp, calidad_de_imagen"
+        }
+      },
+      "miniatura_tiempo": 354.5,
+      "archivo": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_05.mp4",
+      "subtitulos": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_05.srt",
+      "metadatos": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_05.json",
+      "texto": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_05.txt"
+    },
+    {
+      "id": "clip_06",
+      "inicio": 1133.9,
+      "fin": 1175.1,
+      "duracion_segundos": 41.2,
+      "inicio_tiempo": "00:18:53.900",
+      "fin_tiempo": "00:19:35.100",
+      "titulo": "Fondo y selección",
+      "descripcion": "Aprende a ajustar el fondo y la selección en tus imágenes. #edición #tutorial",
+      "tags": [
+        "fondo",
+        "selección",
+        "edición",
+        "imagen",
+        "tutorial"
+      ],
+      "hashtags": "#edición #tutorial #imagen #selección #fondo",
+      "transcripcion": "ocurre ese fondo nivel pero como hacer la herramienta de selección libre la venta de selección de inglés ah fac canbei",
+      "razon": "Este clip muestra un truco práctico y directo.",
+      "score": 0.84,
+      "rank": 6,
+      "score_total": 84.0,
+      "subestilo": "trucos prácticos",
+      "gancho_3s": "Fondo",
+      "razonamiento_editorial": "El truco es directo y útil, ideal para un primer clip.",
+      "evidencia_acustica_visual": "[ÉNFASIS ALTO] [REACCIÓN/RISAS]",
+      "hook_visual_pantalla": "Fondo",
+      "titulo_corto": "Fondo y selección",
+      "descripcion_redes": "Aprende a ajustar el fondo y la selección en tus imágenes. #edición #tutorial",
+      "source_url": "https://www.youtube.com/watch?v=KABPbOh0UCw",
+      "source_url_timestamp": "https://www.youtube.com/watch?v=KABPbOh0UCw&t=1133s",
+      "source_timestamp": "18:53",
+      "texto_publicacion": "=== TÍTULO ===\nFondo y selección\n\n=== DESCRIPCIÓN (TIKTOK / REELS / SHORTS) ===\nAprende a ajustar el fondo y la selección en tus imágenes. #edición #tutorial\n\n🎥 Video completo (minuto 18:53): https://www.youtube.com/watch?v=KABPbOh0UCw&t=1133s\n\n#edición #tutorial #imagen #selección #fondo\n\n=== PRIMER COMENTARIO FIJADO (RECOMENDADO PARA REELS / TIKTOK) ===\n📌 Mira el contexto completo desde el minuto 18:53 aquí 👉 https://www.youtube.com/watch?v=KABPbOh0UCw&t=1133s\n",
+      "primer_comentario_fijado": "📌 Mira el contexto completo desde el minuto 18:53 aquí 👉 https://www.youtube.com/watch?v=KABPbOh0UCw&t=1133s",
+      "formato": {
+        "relacion_aspecto": "9:16",
+        "resolucion": "1080x1920",
+        "orientacion": "vertical",
+        "encuadre": "centro",
+        "recorte": null,
+        "subtitulos_incrustados": true
+      },
+      "publicacion": {
+        "tiktok": {
+          "titulo": "Fondo y selección",
+          "descripcion": "Aprende a ajustar el fondo y la selección en tus imágenes. #edición #tutorial\n\n#edición #tutorial #imagen #selección #fondo"
+        },
+        "instagram_reels": {
+          "titulo": "Fondo y selección",
+          "descripcion": "Aprende a ajustar el fondo y la selección en tus imágenes. #edición #tutorial\n\n#edición #tutorial #imagen #selección #fondo"
+        },
+        "youtube_shorts": {
+          "titulo": "Fondo y selección",
+          "descripcion": "Aprende a ajustar el fondo y la selección en tus imágenes. #edición #tutorial\n\n#edición #tutorial #imagen #selección #fondo",
+          "tags": "fondo, selección, edición, imagen, tutorial"
+        }
+      },
+      "miniatura_tiempo": 1135.9,
+      "archivo": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_06.mp4",
+      "subtitulos": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_06.srt",
+      "metadatos": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_06.json",
+      "texto": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_06.txt"
+    },
+    {
+      "id": "clip_07",
+      "inicio": 45.76,
+      "fin": 86.3,
+      "duracion_segundos": 40.54,
+      "inicio_tiempo": "00:00:45.760",
+      "fin_tiempo": "00:01:26.300",
+      "titulo": "Iba a meter",
+      "descripcion": "¿Sabías que las fotos de los monos son un gran desafío para la edición? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP",
+      "tags": [
+        "edición_de_imágenes",
+        "gimp",
+        "monos",
+        "fotos_de_gatos"
+      ],
+      "hashtags": "#edicióndeimágenes #gimp #monos #fotosdegatos",
+      "transcripcion": "Iba a meter en fotos. Quiero aprender a editar imágenes. Y las imágenes que quiero aprender a editar son las de los... mononos. Le digo a los gatitos que tuvo monona. La gatita de mi madre. Que tiene mi madre. Aunque a ella realmente no le importa. Solo le importa que...",
+      "razon": "Consejo práctico y humor",
+      "score": 0.8,
+      "rank": 7,
+      "score_total": 80.0,
+      "subestilo": "Consejo práctico",
+      "gancho_3s": "Iba a meter",
+      "razonamiento_editorial": "Este clip es un buen punto de entrada para el video, presentando claramente el problema y la solución.",
+      "evidencia_acustica_visual": "[ÉNFASIS ALTO]",
+      "hook_visual_pantalla": "Iba a meter",
+      "titulo_corto": "Iba a meter",
+      "descripcion_redes": "¿Sabías que las fotos de los monos son un gran desafío para la edición? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP",
+      "source_url": "https://www.youtube.com/watch?v=KABPbOh0UCw",
+      "source_url_timestamp": "https://www.youtube.com/watch?v=KABPbOh0UCw&t=45s",
+      "source_timestamp": "00:45",
+      "texto_publicacion": "=== TÍTULO ===\nIba a meter\n\n=== DESCRIPCIÓN (TIKTOK / REELS / SHORTS) ===\n¿Sabías que las fotos de los monos son un gran desafío para la edición? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP\n\n🎥 Video completo (minuto 00:45): https://www.youtube.com/watch?v=KABPbOh0UCw&t=45s\n\n#edicióndeimágenes #gimp #monos #fotosdegatos\n\n=== PRIMER COMENTARIO FIJADO (RECOMENDADO PARA REELS / TIKTOK) ===\n📌 Mira el contexto completo desde el minuto 00:45 aquí 👉 https://www.youtube.com/watch?v=KABPbOh0UCw&t=45s\n",
+      "primer_comentario_fijado": "📌 Mira el contexto completo desde el minuto 00:45 aquí 👉 https://www.youtube.com/watch?v=KABPbOh0UCw&t=45s",
+      "formato": {
+        "relacion_aspecto": "9:16",
+        "resolucion": "1080x1920",
+        "orientacion": "vertical",
+        "encuadre": "centro",
+        "recorte": null,
+        "subtitulos_incrustados": true
+      },
+      "publicacion": {
+        "tiktok": {
+          "titulo": "Iba a meter",
+          "descripcion": "¿Sabías que las fotos de los monos son un gran desafío para la edición? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP\n\n#edicióndeimágenes #gimp #monos #fotosdegatos"
+        },
+        "instagram_reels": {
+          "titulo": "Iba a meter",
+          "descripcion": "¿Sabías que las fotos de los monos son un gran desafío para la edición? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP\n\n#edicióndeimágenes #gimp #monos #fotosdegatos"
+        },
+        "youtube_shorts": {
+          "titulo": "Iba a meter",
+          "descripcion": "¿Sabías que las fotos de los monos son un gran desafío para la edición? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP\n\n#edicióndeimágenes #gimp #monos #fotosdegatos",
+          "tags": "edición_de_imágenes, gimp, monos, fotos_de_gatos"
+        }
+      },
+      "miniatura_tiempo": 47.76,
+      "archivo": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_07.mp4",
+      "subtitulos": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_07.srt",
+      "metadatos": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_07.json",
+      "texto": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_07.txt"
+    },
+    {
+      "id": "clip_08",
+      "inicio": 530.28,
+      "fin": 570.72,
+      "duracion_segundos": 40.44,
+      "inicio_tiempo": "00:08:50.280",
+      "fin_tiempo": "00:09:30.720",
+      "titulo": "de verdad",
+      "descripcion": "¿Sabías que la edición de imágenes es tan importante como la toma? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP",
+      "tags": [
+        "edición_de_imágenes",
+        "gimp",
+        "calidad_de_imagen"
+      ],
+      "hashtags": "#edicióndeimágenes #gimp #calidaddeimagen",
+      "transcripcion": "de verdad. Lo que haces en edición es tan importante como lo que haces con la cámara. Te voy a enseñar flujos profesionales en GIMP aplicado exactamente a tus fotos de gatos. Objetivo de edición en tu foto. Corregir tres cosas. Luces quemadas, falta de contraste, dar look más pro, más detalle en el pelaje. Antes de empezar, mentalidad. No es hacerlas bonitas,",
+      "razon": "Consejo práctico y humor",
+      "score": 0.8,
+      "rank": 8,
+      "score_total": 80.0,
+      "subestilo": "Consejo práctico",
+      "gancho_3s": "de verdad",
+      "razonamiento_editorial": "Este clip es un buen momento para resaltar la importancia de la edición.",
+      "evidencia_acustica_visual": "[REACCIÓN/RISAS]",
+      "hook_visual_pantalla": "de verdad",
+      "titulo_corto": "de verdad",
+      "descripcion_redes": "¿Sabías que la edición de imágenes es tan importante como la toma? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP",
+      "source_url": "https://www.youtube.com/watch?v=KABPbOh0UCw",
+      "source_url_timestamp": "https://www.youtube.com/watch?v=KABPbOh0UCw&t=530s",
+      "source_timestamp": "08:50",
+      "texto_publicacion": "=== TÍTULO ===\nde verdad\n\n=== DESCRIPCIÓN (TIKTOK / REELS / SHORTS) ===\n¿Sabías que la edición de imágenes es tan importante como la toma? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP\n\n🎥 Video completo (minuto 08:50): https://www.youtube.com/watch?v=KABPbOh0UCw&t=530s\n\n#edicióndeimágenes #gimp #calidaddeimagen\n\n=== PRIMER COMENTARIO FIJADO (RECOMENDADO PARA REELS / TIKTOK) ===\n📌 Mira el contexto completo desde el minuto 08:50 aquí 👉 https://www.youtube.com/watch?v=KABPbOh0UCw&t=530s\n",
+      "primer_comentario_fijado": "📌 Mira el contexto completo desde el minuto 08:50 aquí 👉 https://www.youtube.com/watch?v=KABPbOh0UCw&t=530s",
+      "formato": {
+        "relacion_aspecto": "9:16",
+        "resolucion": "1080x1920",
+        "orientacion": "vertical",
+        "encuadre": "centro",
+        "recorte": null,
+        "subtitulos_incrustados": true
+      },
+      "publicacion": {
+        "tiktok": {
+          "titulo": "de verdad",
+          "descripcion": "¿Sabías que la edición de imágenes es tan importante como la toma? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP\n\n#edicióndeimágenes #gimp #calidaddeimagen"
+        },
+        "instagram_reels": {
+          "titulo": "de verdad",
+          "descripcion": "¿Sabías que la edición de imágenes es tan importante como la toma? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP\n\n#edicióndeimágenes #gimp #calidaddeimagen"
+        },
+        "youtube_shorts": {
+          "titulo": "de verdad",
+          "descripcion": "¿Sabías que la edición de imágenes es tan importante como la toma? ¡Aprende a mejorarlas con GIMP! #edicióndeimágenes #GIMP\n\n#edicióndeimágenes #gimp #calidaddeimagen",
+          "tags": "edición_de_imágenes, gimp, calidad_de_imagen"
+        }
+      },
+      "miniatura_tiempo": 532.28,
+      "archivo": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_08.mp4",
+      "subtitulos": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_08.srt",
+      "metadatos": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_08.json",
+      "texto": "/home/bodegafresh/git/ai-local-clipping/docs/clipping01/slides/clipping_pipeline/clips_edicion_imagen_ia/clip_08.txt"
+    }
+  ],
+  "advertencias": [
+    "Verificación visual falló en clip_01: Ollama devolvió una respuesta que no es JSON: ",
+    "Verificación visual falló en clip_02: Ollama devolvió una respuesta que no es JSON: ",
+    "Verificación visual falló en clip_04: Ollama devolvió una respuesta que no es JSON: "
+  ],
+  "total_clips": 8,
+  "video_referencia": "KABPbOh0UCw",
+  "tiempos_segundos": {
+    "descarga": 33.017,
+    "duracion": 0.095,
+    "perfil": 0.272,
+    "audio_prep": 41.113,
+    "whisper": 1234.84,
+    "audio_enrich": 0.151,
+    "ollama_model_check": 0.009,
+    "vision_model_check": 0.0,
+    "ollama_texto": 385.592,
+    "vision_llm": 3217.003,
+    "subtitle_polish": 36.107,
+    "render_total": 45.453
+  },
+  "tiempos_render_por_clip": [
+    {
+      "clip_01.face": 0.0,
+      "clip_01.layout_cv": 0.0,
+      "clip_01.subtitulos": 0.013,
+      "clip_01.ffmpeg_render": 11.43,
+      "clip_01.metadata": 0.0
+    },
+    {
+      "clip_02.face": 0.0,
+      "clip_02.layout_cv": 0.0,
+      "clip_02.subtitulos": 0.013,
+      "clip_02.ffmpeg_render": 11.343,
+      "clip_02.metadata": 0.0
+    },
+    {
+      "clip_03.face": 0.0,
+      "clip_03.layout_cv": 0.0,
+      "clip_03.subtitulos": 0.004,
+      "clip_03.ffmpeg_render": 11.134,
+      "clip_03.metadata": 0.0
+    },
+    {
+      "clip_04.face": 0.0,
+      "clip_04.layout_cv": 0.0,
+      "clip_04.subtitulos": 0.003,
+      "clip_04.ffmpeg_render": 11.288,
+      "clip_04.metadata": 0.001
+    },
+    {
+      "clip_05.face": 0.0,
+      "clip_05.layout_cv": 0.0,
+      "clip_05.subtitulos": 0.005,
+      "clip_05.ffmpeg_render": 11.144,
+      "clip_05.metadata": 0.0
+    },
+    {
+      "clip_06.face": 0.0,
+      "clip_06.layout_cv": 0.0,
+      "clip_06.subtitulos": 0.008,
+      "clip_06.ffmpeg_render": 11.67,
+      "clip_06.metadata": 0.001
+    },
+    {
+      "clip_07.face": 0.0,
+      "clip_07.layout_cv": 0.0,
+      "clip_07.subtitulos": 0.004,
+      "clip_07.ffmpeg_render": 11.461,
+      "clip_07.metadata": 0.001
+    },
+    {
+      "clip_08.face": 0.0,
+      "clip_08.layout_cv": 0.0,
+      "clip_08.subtitulos": 0.005,
+      "clip_08.ffmpeg_render": 11.033,
+      "clip_08.metadata": 0.0
+    }
+  ]
+}

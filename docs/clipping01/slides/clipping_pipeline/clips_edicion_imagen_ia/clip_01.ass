@@ -1,0 +1,21 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,DejaVu Sans,68,&H00FFFFFF,&H00CBEB91,&H000A0A0A,&H80000000,-1,0,0,0,100,100,0,0,1,5,2,2,70,70,390,1
+Style: HookBanner,DejaVu Sans,54,&H00FFFFFF,&H00FFFFFF,&H2810141D,&H60000000,-1,0,0,0,100,100,1,0,3,18,0,8,70,70,175,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 1,0:00:00.00,0:00:03.80,HookBanner,,0,0,0,,{\fad(150,250)\fscx95\fscy95\t(0,120,\fscx100\fscy100)}{\1c&H00FFFFFF&}42 {\1c&H00FFFFFF&}FOTOS
+Dialogue: 0,0:00:00.00,0:00:01.25,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k125\1c&H00CBEB91&}Photos.
+Dialogue: 0,0:00:02.50,0:00:03.40,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k90\1c&H00CBEB91&}eeeh...
+Dialogue: 0,0:00:03.44,0:00:04.69,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k125\1c&H00CBEB91&}ya
+Dialogue: 0,0:00:08.70,0:00:09.95,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k125\1c&H00CBEB91&}entonces
+Dialogue: 0,0:00:11.36,0:00:12.61,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k125\1c&H00CBEB91&}veamos
+Dialogue: 0,0:00:15.58,0:00:19.65,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k272\1c&H00CBEB91&}ese {\k135\1c&H0000E5FF&}documento

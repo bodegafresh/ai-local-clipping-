@@ -1,0 +1,28 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,DejaVu Sans,68,&H00FFFFFF,&H00CBEB91,&H000A0A0A,&H80000000,-1,0,0,0,100,100,0,0,1,5,2,2,70,70,390,1
+Style: HookBanner,DejaVu Sans,54,&H00FFFFFF,&H00FFFFFF,&H2810141D,&H60000000,-1,0,0,0,100,100,1,0,3,18,0,8,70,70,175,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 1,0:00:00.00,0:00:03.80,HookBanner,,0,0,0,,{\fad(150,250)\fscx95\fscy95\t(0,120,\fscx100\fscy100)}{\1c&H00FFFFFF&}IBA {\1c&H00FFFFFF&}A {\1c&H00FFFFFF&}METER
+Dialogue: 0,0:00:00.00,0:00:04.09,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k67\1c&H00CBEB91&}Iba {\k67\1c&H0000E5FF&}a {\k61\1c&H00CBEB91&}meter {\k29\1c&H0000E5FF&}en\N{\k185\1c&H00CBEB91&}fotos.
+Dialogue: 0,0:00:05.44,0:00:08.55,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k70\1c&H00CBEB91&}Quiero {\k30\1c&H0000E5FF&}aprender {\k33\1c&H00CBEB91&}a\N{\k44\1c&H0000E5FF&}editar {\k134\1c&H00CBEB91&}imágenes.
+Dialogue: 0,0:00:08.66,0:00:10.44,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k60\1c&H00CBEB91&}Y {\k18\1c&H0000E5FF&}las {\k40\1c&H00CBEB91&}imágenes {\k22\1c&H0000E5FF&}que\N{\k18\1c&H00CBEB91&}quiero {\k20\1c&H0000E5FF&}aprender
+Dialogue: 0,0:00:10.48,0:00:11.77,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k40\1c&H00CBEB91&}a {\k43\1c&H0000E5FF&}editar {\k46\1c&H00CBEB91&}son
+Dialogue: 0,0:00:12.52,0:00:14.07,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k85\1c&H00CBEB91&}las {\k25\1c&H0000E5FF&}de {\k45\1c&H00CBEB91&}los...
+Dialogue: 0,0:00:15.16,0:00:16.41,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k125\1c&H00CBEB91&}mononos.
+Dialogue: 0,0:00:24.00,0:00:26.48,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k30\1c&H00CBEB91&}Le {\k60\1c&H0000E5FF&}digo {\k52\1c&H00CBEB91&}a {\k22\1c&H0000E5FF&}los\N{\k54\1c&H00CBEB91&}gatitos {\k30\1c&H0000E5FF&}que
+Dialogue: 0,0:00:26.52,0:00:27.91,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k38\1c&H00CBEB91&}tuvo {\k101\1c&H0000E5FF&}monona.
+Dialogue: 0,0:00:28.00,0:00:30.91,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k71\1c&H00CBEB91&}La {\k64\1c&H0000E5FF&}gatita {\k17\1c&H00CBEB91&}de {\k7\1c&H0000E5FF&}mi\N{\k132\1c&H00CBEB91&}madre.
+Dialogue: 0,0:00:31.74,0:00:33.49,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k81\1c&H00CBEB91&}Que {\k32\1c&H0000E5FF&}tiene {\k24\1c&H00CBEB91&}mi {\k38\1c&H0000E5FF&}madre.
+Dialogue: 0,0:00:34.70,0:00:36.18,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k60\1c&H00CBEB91&}Aunque {\k16\1c&H0000E5FF&}a {\k14\1c&H00CBEB91&}ella\N{\k26\1c&H0000E5FF&}realmente {\k28\1c&H00CBEB91&}no {\k4\1c&H0000E5FF&}le
+Dialogue: 0,0:00:36.22,0:00:37.47,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k125\1c&H00CBEB91&}importa.
+Dialogue: 0,0:00:37.76,0:00:40.54,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k60\1c&H00CBEB91&}Solo {\k14\1c&H0000E5FF&}le {\k26\1c&H00CBEB91&}importa\N{\k178\1c&H0000E5FF&}que...

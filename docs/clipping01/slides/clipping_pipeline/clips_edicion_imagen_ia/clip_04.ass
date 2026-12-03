@@ -1,0 +1,29 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,DejaVu Sans,68,&H00FFFFFF,&H00CBEB91,&H000A0A0A,&H80000000,-1,0,0,0,100,100,0,0,1,5,2,2,70,70,390,1
+Style: HookBanner,DejaVu Sans,54,&H00FFFFFF,&H00FFFFFF,&H2810141D,&H60000000,-1,0,0,0,100,100,1,0,3,18,0,8,70,70,175,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 1,0:00:00.00,0:00:03.80,HookBanner,,0,0,0,,{\fad(150,250)\fscx95\fscy95\t(0,120,\fscx100\fscy100)}{\1c&H00FFFFFF&}ANALIZANDO
+Dialogue: 0,0:00:02.00,0:00:03.85,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k185\1c&H00CBEB91&}Analizando.
+Dialogue: 0,0:00:11.24,0:00:11.96,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k70\1c&H00CBEB91&}¿Cómo {\k1\1c&H0000E5FF&}debo {\k1\1c&H00CBEB91&}comenzar?
+Dialogue: 0,0:00:12.00,0:00:14.40,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k1\1c&H00CBEB91&}Entonces, {\k182\1c&H0000E5FF&}antes {\k27\1c&H00CBEB91&}de\N{\k30\1c&H0000E5FF&}empezar,
+Dialogue: 0,0:00:14.44,0:00:15.16,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k72\1c&H00CBEB91&}mentalidad.
+Dialogue: 0,0:00:15.20,0:00:18.22,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k18\1c&H00CBEB91&}No {\k14\1c&H0000E5FF&}es {\k46\1c&H00CBEB91&}hacerla\N{\k40\1c&H0000E5FF&}bonita, {\k24\1c&H00CBEB91&}es {\k160\1c&H0000E5FF&}recuperar
+Dialogue: 0,0:00:18.26,0:00:19.51,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k125\1c&H00CBEB91&}información,
+Dialogue: 0,0:00:19.78,0:00:21.73,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k49\1c&H00CBEB91&}más {\k83\1c&H0000E5FF&}dirigir {\k13\1c&H00CBEB91&}la\N{\k50\1c&H0000E5FF&}mirada.
+Dialogue: 0,0:00:22.38,0:00:23.44,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k79\1c&H00CBEB91&}Paso {\k2\1c&H0000E5FF&}a {\k25\1c&H00CBEB91&}paso.
+Dialogue: 0,0:00:23.48,0:00:25.86,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k62\1c&H00CBEB91&}Ajusta {\k118\1c&H0000E5FF&}exposición,\N{\k46\1c&H00CBEB91&}lo {\k12\1c&H0000E5FF&}más
+Dialogue: 0,0:00:25.90,0:00:27.51,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k94\1c&H00CBEB91&}importante, {\k67\1c&H0000E5FF&}ruta.
+Dialogue: 0,0:00:28.08,0:00:29.33,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k125\1c&H00CBEB91&}Colores.
+Dialogue: 0,0:00:33.66,0:00:34.91,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k125\1c&H00CBEB91&}Niveles.
+Dialogue: 0,0:00:36.20,0:00:37.40,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k120\1c&H00CBEB91&}Língua.
+Dialogue: 0,0:00:37.44,0:00:38.69,Default,,0,0,0,,{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}{\k125\1c&H00CBEB91&}Observación.

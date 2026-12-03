@@ -1,0 +1,40 @@
+.slidev-layout {
+  background-color: #070b14 !important;
+  background-image:
+    radial-gradient(circle at 85% 15%, rgba(56, 189, 248, 0.18), transparent 40%),
+    radial-gradient(circle at 15% 85%, rgba(16, 185, 129, 0.15), transparent 42%),
+    linear-gradient(rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.06) 1px, transparent 1px) !important;
+  background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px !important;
+}
+
+.slidev-layout h1 {
+  background: linear-gradient(90deg, #f8fafc 0%, #38bdf8 55%, #34d399 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  font-weight: 800;
+}
+
+.card-glass {
+  background: rgba(15, 23, 42, 0.8);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  border-radius: 14px;
+  padding: 1rem 1.25rem;
+}
+
+.mermaid {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background: rgba(15, 23, 42, 0.8);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: 14px;
+  padding: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.mermaid svg {
+  max-height: 245px !important;
+  width: auto !important;
+}
