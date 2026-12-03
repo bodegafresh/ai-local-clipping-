@@ -1,3 +1,4 @@
 clips/
 raw.mp4
 bkp/
+*__pycache__*
