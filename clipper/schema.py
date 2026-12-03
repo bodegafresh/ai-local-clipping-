@@ -25,6 +25,13 @@ GAMING_CUES = (
     "nivel",
     "jefe",
 )
+MIN_DISPLAY_SECONDS = 1.25
+HOLD_TAIL = 0.45
+READABLE_MIN_WORDS = 4
+READABLE_MAX_WORDS = 6
+READABLE_MAX_CHARS = 34
+READABLE_WRAP_CHARS = 20
+READABLE_PAUSE_SECONDS = 0.45
 
 
 class ClipError(Exception):
@@ -587,6 +594,90 @@ def subtitle_entries(transcript: Transcript, start: float, end: float) -> list[t
     return entries
 
 
+def _timed_tokens_for_range(transcript: Transcript, start: float, end: float) -> list[tuple[float, float, str]]:
+    tokens: list[tuple[float, float, str]] = []
+    for segment in transcript.segments:
+        if _is_filler_only(segment.text):
+            continue
+        for word in segment.words:
+            if word.end <= start or word.start >= end:
+                continue
+            text = _display_text(word.text)
+            parts = text.split()
+            if not parts or all(
+                all(token in FILLER_TOKENS for token in _word_tokens(part)) for part in parts
+            ):
+                continue
+            word_start = max(word.start, start)
+            word_end = min(word.end, end)
+            step = max(0.0, word_end - word_start) / len(parts)
+            for index, part in enumerate(parts):
+                tokens.append((word_start + index * step, word_start + (index + 1) * step, part))
+    if tokens:
+        return tokens
+    for segment in transcript.segments:
+        if _is_filler_only(segment.text) or segment.end <= start or segment.start >= end:
+            continue
+        text = _display_text(segment.text)
+        parts = text.split()
+        if not parts:
+            continue
+        segment_start = max(segment.start, start)
+        segment_end = min(segment.end, end)
+        step = max(0.0, segment_end - segment_start) / len(parts)
+        for index, part in enumerate(parts):
+            tokens.append((segment_start + index * step, segment_start + (index + 1) * step, part))
+    return tokens
+
+
+def _strong_pause_token(text: str) -> bool:
+    return bool(re.search(r"[.!?…][\"'»)]?$", text.strip()))
+
+
+def _group_text(group: list[tuple[float, float, str]]) -> str:
+    return " ".join(token[2] for token in group)
+
+
+def readable_subtitle_entries(
+    transcript: Transcript,
+    start: float,
+    end: float,
+) -> list[tuple[float, float, str, list[tuple[float, float, str]]]]:
+    tokens = _timed_tokens_for_range(transcript, start, end)
+    groups: list[list[tuple[float, float, str]]] = []
+    current: list[tuple[float, float, str]] = []
+    for token in tokens:
+        if current:
+            candidate = current + [token]
+            split = (
+                len(current) >= READABLE_MAX_WORDS
+                or len(_group_text(candidate)) > READABLE_MAX_CHARS
+                or token[0] - current[-1][1] >= READABLE_PAUSE_SECONDS
+                or _strong_pause_token(current[-1][2])
+            )
+            if split:
+                groups.append(current)
+                current = []
+        current.append(token)
+    if current:
+        groups.append(current)
+
+    entries: list[tuple[float, float, str, list[tuple[float, float, str]]]] = []
+    for index, group in enumerate(groups):
+        group_start = max(start, group[0][0])
+        group_end = min(end, group[-1][1])
+        next_start = groups[index + 1][0][0] if index + 1 < len(groups) else end
+        cap = end if index + 1 >= len(groups) else min(end, next_start - 0.04)
+        displayed_end = min(group_end + HOLD_TAIL, cap)
+        if displayed_end - group_start < MIN_DISPLAY_SECONDS:
+            displayed_end = max(displayed_end, group_start + MIN_DISPLAY_SECONDS)
+        displayed_end = min(max(displayed_end, group_end + 0.2), cap)
+        relative_start = max(0.0, group_start - start)
+        relative_end = max(relative_start + 0.2, displayed_end - start)
+        entries.append((relative_start, relative_end, _group_text(group), group))
+    return entries
+
+
 def srt_from_transcript(transcript: Transcript, start: float, end: float) -> str:
     blocks: list[str] = []
     for index, (entry_start, entry_end, text) in enumerate(subtitle_entries(transcript, start, end), start=1):
@@ -693,20 +784,51 @@ def group_viral_words(
     return groups
 
 
-def _viral_block_text(group: list[tuple[float, float, str]]) -> str:
-    total_cs = max(1, int(round((group[-1][1] - group[0][0]) * 100)))
+def _wrap_timed_tokens(
+    group: list[tuple[float, float, str]],
+    max_chars: int = READABLE_WRAP_CHARS,
+) -> list[list[int]]:
+    lines: list[list[int]] = []
+    current: list[int] = []
+    current_len = 0
+    for index, token in enumerate(group):
+        word = token[2]
+        candidate_len = current_len + (1 if current else 0) + len(word)
+        if current and candidate_len > max_chars:
+            lines.append(current)
+            current = [index]
+            current_len = len(word)
+        else:
+            current.append(index)
+            current_len = candidate_len
+    if current:
+        lines.append(current)
+    return lines
+
+
+def _viral_block_text(
+    group: list[tuple[float, float, str]],
+    *,
+    total_duration: float | None = None,
+) -> str:
+    block_start = group[0][0]
+    block_end = block_start + total_duration if total_duration is not None else group[-1][1]
+    total_cs = max(1, int(round((block_end - block_start) * 100)))
     durations = [max(1, int(round((word_end - word_start) * 100))) for word_start, word_end, _ in group]
     scale = total_cs / max(1, sum(durations))
     assigned = [max(1, int(round(value * scale))) for value in durations]
     assigned[-1] += total_cs - sum(assigned)
     colors = ("&H00CBEB91&", "&H0000E5FF&")
-    parts = [
-        r"{\fscx92\fscy92\t(0,70,\fscx104\fscy104)\t(70,130,\fscx100\fscy100)}"
-    ]
-    for index, (word_start, word_end, text) in enumerate(group):
-        escaped = text.replace("{", "\\{").replace("}", "\\}")
-        parts.append(f"{{\\k{assigned[index]}\\1c{colors[index % 2]}}}{escaped} ")
-    return "".join(parts).rstrip()
+    parts = [r"{\fscx96\fscy96\t(0,90,\fscx100\fscy100)}"]
+    rendered_lines: list[str] = []
+    for line in _wrap_timed_tokens(group):
+        rendered_words: list[str] = []
+        for index in line:
+            text = group[index][2].replace("{", "\\{").replace("}", "\\}")
+            rendered_words.append(f"{{\\k{assigned[index]}\\1c{colors[index % 2]}}}{text} ")
+        rendered_lines.append("".join(rendered_words).rstrip())
+    parts.append("\\N".join(rendered_lines))
+    return "".join(parts)
 
 
 def _hook_text(hook: str | None, title: str) -> str:
@@ -754,8 +876,9 @@ Style: Default,DejaVu Sans,64,&H00FFFFFF,&H000000FF,&H00000000,&H90000000,-1,0,0
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
         lines = [header.strip()]
-        for entry_start, entry_end, text in subtitle_entries(transcript, start, end):
-            escaped = _wrap_ass_text(_display_text(text)).replace("{", "\\{").replace("}", "\\}")
+        for entry_start, entry_end, text, _ in readable_subtitle_entries(transcript, start, end):
+            escaped = _wrap_ass_text(_display_text(text), max_chars=READABLE_WRAP_CHARS)
+            escaped = escaped.replace("{", "\\{").replace("}", "\\}")
             lines.append(
                 f"Dialogue: 0,{ass_timestamp(entry_start)},{ass_timestamp(entry_end)},Default,,0,0,0,,{escaped}"
             )
@@ -783,10 +906,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             "Dialogue: 1,0:00:00.00,0:00:03.80,HookBanner,,0,0,0,,"
             r"{\fad(150,250)\fscx95\fscy95\t(0,120,\fscx100\fscy100)}" + banner
         )
-    for group in group_viral_words(viral_word_timings(transcript, start, end)):
+    for entry_start, entry_end, _text, tokens in readable_subtitle_entries(transcript, start, end):
+        relative_tokens = [
+            (max(0.0, token_start - start), min(entry_end, token_end - start), token_text)
+            for token_start, token_end, token_text in tokens
+        ]
         lines.append(
-            f"Dialogue: 0,{ass_timestamp(group[0][0])},{ass_timestamp(group[-1][1])},"
-            f"Default,,0,0,0,,{_viral_block_text(group)}"
+            f"Dialogue: 0,{ass_timestamp(entry_start)},{ass_timestamp(entry_end)},"
+            f"Default,,0,0,0,,{_viral_block_text(relative_tokens, total_duration=entry_end - entry_start)}"
         )
     return "\n".join(lines) + "\n"
 

@@ -29,7 +29,7 @@ from .media import (
     write_ass,
     write_srt,
 )
-from .ollama import OllamaClient, analyze_transcript
+from .ollama import OllamaClient, analyze_transcript, polish_clip_subtitles
 from .schema import (
     ClipError,
     ClipSettings,
@@ -43,7 +43,7 @@ from .schema import (
     write_clip_text,
     write_json,
 )
-from .transcribe import transcribe_audio
+from .transcribe import DEFAULT_WHISPER_PROMPT, transcribe_audio
 from .vision import detect_layout_cv, find_vision_model, refine_candidates
 
 
@@ -85,8 +85,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--clips", type=int, default=5, help="Número máximo de clips")
     parser.add_argument("--min-duration", type=float, default=None, help="Duración mínima de cada clip en segundos (gaming: 20)")
     parser.add_argument("--max-duration", type=float, default=None, help="Duración máxima de cada clip en segundos (gaming: 42)")
-    parser.add_argument("--whisper-model", default="small", help="Modelo de Whisper (tiny, base, small, medium, large-v3)")
+    parser.add_argument("--whisper-model", default="medium", help="Modelo de Whisper (tiny, base, small, medium, large-v3)")
     parser.add_argument("--whisper-language", default="es", help="Idioma para Whisper o 'auto' para detección automática")
+    parser.add_argument(
+        "--whisper-prompt",
+        default=DEFAULT_WHISPER_PROMPT,
+        help="Contexto inicial de Whisper para términos técnicos y español de Chile",
+    )
     parser.add_argument("--whisper-device", default=None, help="Dispositivo de Whisper: cpu, cuda, mps")
     parser.add_argument(
         "--whisper-backend",
@@ -121,6 +126,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Encuadre vertical: face=foco en el rostro, fit=cuadro completo con fondo difuminado, center=recorte central",
     )
     parser.add_argument("--no-subtitles", action="store_true", help="No quemar los subtítulos en el video")
+    parser.add_argument(
+        "--no-polish-subtitles",
+        action="store_true",
+        help="No corregir los subtítulos de cada clip con Ollama antes de renderizar",
+    )
     parser.add_argument(
         "--no-clean-audio",
         action="store_true",
@@ -420,6 +430,7 @@ def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = Non
             language=language,
             device=args.whisper_device,
             backend=args.whisper_backend,
+            whisper_prompt=args.whisper_prompt,
         )
         timer.mark("whisper", started)
 
@@ -513,6 +524,17 @@ def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = Non
     timer.mark("vision_llm", started)
 
     render_dir = Path(args.render_dir).expanduser().resolve() if args.render_dir else None
+    render_transcripts = [transcript for _ in candidates]
+    if render_dir and not args.no_polish_subtitles:
+        print("Corrigiendo subtítulos por clip con Ollama...")
+        started = timer.start()
+        for index, clip in enumerate(candidates):
+            try:
+                render_transcripts[index] = polish_clip_subtitles(client, transcript, clip.start, clip.end)
+            except Exception as exc:
+                warnings.append(f"No se pudo pulir clip_{index + 1:02d}: {exc}")
+        timer.mark("subtitle_polish", started)
+
     crops: list[tuple[int, int, int, int] | None] = []
     framing_modes: list[str] = []
     render_details: list[dict[str, float]] = []
@@ -528,7 +550,7 @@ def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = Non
                     index,
                     clip,
                     video,
-                    transcript,
+                    clip_transcript,
                     render_dir,
                     workdir,
                     enhance_mode,
@@ -541,7 +563,9 @@ def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = Non
                     effective_style,
                     native_vertical,
                 )
-                for index, clip in enumerate(candidates, start=1)
+                for index, (clip, clip_transcript) in enumerate(
+                    zip(candidates, render_transcripts), start=1
+                )
             ]
             results = [future.result() for future in futures]
         timer.mark("render_total", started)

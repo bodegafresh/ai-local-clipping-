@@ -7,6 +7,11 @@ from typing import Any
 from .media import require_binary, run
 from .schema import ClipError, Segment, Transcript, Word
 
+DEFAULT_WHISPER_PROMPT = (
+    "Transcripción en español de Chile sobre desarrollo de software, Linux, Fedora, "
+    "Python, C++, FFmpeg, UDP, WebSockets, GitHub, APIs, Whisper y Ollama."
+)
+
 
 def transcribe_audio(
     audio: Path,
@@ -16,21 +21,22 @@ def transcribe_audio(
     language: str | None,
     device: str | None,
     backend: str = "auto",
+    whisper_prompt: str = DEFAULT_WHISPER_PROMPT,
 ) -> Transcript:
     if backend in {"auto", "faster"}:
-        transcript = _transcribe_faster_whisper(audio, model_name, language, device)
+        transcript = _transcribe_faster_whisper(audio, model_name, language, device, whisper_prompt)
         if transcript:
             return transcript
         if backend == "faster":
             raise ClipError("faster-whisper no está instalado (pip install faster-whisper)")
     if backend in {"auto", "openai"}:
-        transcript = _transcribe_openai_whisper(audio, model_name, language, device)
+        transcript = _transcribe_openai_whisper(audio, model_name, language, device, whisper_prompt)
         if transcript:
             return transcript
         if backend == "openai":
             raise ClipError("openai-whisper no está instalado (pip install openai-whisper)")
     if backend == "cli":
-        return _transcribe_whisper_cli(audio, workdir, model_name, language)
+        return _transcribe_whisper_cli(audio, workdir, model_name, language, whisper_prompt)
     if backend == "auto":
         raise ClipError(
             "No hay ningún backend de Whisper instalado. Ejecuta: "
@@ -44,6 +50,7 @@ def _transcribe_openai_whisper(
     model_name: str,
     language: str | None,
     device: str | None,
+    prompt: str,
 ) -> Transcript | None:
     try:
         import whisper
@@ -56,6 +63,7 @@ def _transcribe_openai_whisper(
             language=language,
             word_timestamps=True,
             verbose=False,
+            initial_prompt=prompt,
         )
     except Exception as exc:
         raise ClipError(f"Error al transcribir con openai-whisper: {exc}") from exc
@@ -67,6 +75,7 @@ def _transcribe_faster_whisper(
     model_name: str,
     language: str | None,
     device: str | None,
+    prompt: str = DEFAULT_WHISPER_PROMPT,
 ) -> Transcript | None:
     try:
         from faster_whisper import WhisperModel
@@ -81,7 +90,8 @@ def _transcribe_faster_whisper(
             word_timestamps=True,
             beam_size=1,
             vad_filter=True,
-            vad_parameters=dict(min_silence_duration_ms=600),
+            vad_parameters=dict(min_silence_duration_ms=750, speech_pad_ms=250),
+            initial_prompt=prompt,
         )
         raw_segments = [
             {
@@ -105,6 +115,7 @@ def _transcribe_whisper_cli(
     workdir: Path,
     model_name: str,
     language: str | None,
+    prompt: str,
 ) -> Transcript:
     require_binary("whisper")
     output_json = workdir / f"{audio.stem}.json"
@@ -123,6 +134,7 @@ def _transcribe_whisper_cli(
     ]
     if language:
         command += ["--language", language]
+    command += ["--initial_prompt", prompt]
     run(command, description="Whisper CLI")
     if not output_json.exists():
         raise ClipError(f"Whisper no generó {output_json}")

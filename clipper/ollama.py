@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from dataclasses import replace
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -65,6 +66,19 @@ SYSTEM_PROMPT = (
     "Razon primero la intención editorial, luego fija los tiempos exactos. "
     "Respondes únicamente con JSON válido, sin texto adicional, sin bloques de código y sin explicaciones."
 )
+SUBTITLE_CORRECTION_SYSTEM_PROMPT = (
+    "Eres un corrector de subtítulos en español de Chile para videos de programación. "
+    "Corriges solo errores fonéticos evidentes, tildes y puntuación. "
+    "No resumas, no traduzcas, no cambies el orden ni la cantidad de líneas. "
+    "Respondes únicamente con JSON válido."
+)
+SUBTITLE_CORRECTION_FORMAT: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "lineas": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["lineas"],
+}
 
 STYLE_GUIDES: dict[str, str] = {
     "auto": (
@@ -174,13 +188,20 @@ class OllamaClient:
                 f"Descárgalo con: ollama pull {self.model}"
             )
 
-    def generate(self, prompt: str, *, temperature: float = 0.2) -> dict[str, Any]:
+    def generate(
+        self,
+        prompt: str,
+        *,
+        temperature: float = 0.2,
+        response_format: dict[str, Any] | None = None,
+        system: str | None = None,
+    ) -> dict[str, Any]:
         payload = {
             "model": self.model,
             "prompt": prompt,
-            "system": SYSTEM_PROMPT,
+            "system": system or SYSTEM_PROMPT,
             "stream": False,
-            "format": RESPONSE_FORMAT,
+            "format": response_format or RESPONSE_FORMAT,
             "keep_alive": "5m",
             "options": {"temperature": temperature, "num_ctx": 16384},
         }
@@ -225,6 +246,87 @@ class OllamaClient:
             raise ClipError(f"Error al consultar Ollama visión: {exc}") from exc
         content = data.get("message", {}).get("content", data.get("response", ""))
         return _parse_json(str(content))
+
+
+def _strip_bracket_tags(text: str) -> str:
+    return re.sub(r"\[[^\]]+\]", "", str(text)).strip()
+
+
+def _segment_text_in_range(segment: Any, start: float, end: float) -> str:
+    if segment.words:
+        parts: list[str] = []
+        for word in segment.words:
+            if word.end <= start or word.start >= end:
+                continue
+            text = _strip_bracket_tags(word.text)
+            if text:
+                parts.append(text)
+        if parts:
+            return re.sub(r"\s+", " ", " ".join(parts)).strip()
+    return _strip_bracket_tags(segment.text)
+
+
+def polish_clip_subtitles(
+    client: OllamaClient,
+    transcript: Transcript,
+    start: float,
+    end: float,
+) -> Transcript:
+    selected: list[Any] = []
+    originals: list[str] = []
+    for segment in transcript.segments:
+        if segment.end <= start or segment.start >= end:
+            continue
+        text = _segment_text_in_range(segment, start, end)
+        if not text:
+            continue
+        selected.append(segment)
+        originals.append(text)
+    if not selected:
+        return transcript
+
+    numbered = "\n".join(f"{index}. {text}" for index, text in enumerate(originals, start=1))
+    prompt = (
+        f"Corrige exactamente {len(originals)} líneas de subtítulos de un clip de "
+        f"{end - start:.1f} segundos en español de Chile.\n"
+        "Respeta y corrige términos técnicos como UDP, FFmpeg, GitHub, Python, Linux, Fedora, "
+        "WebSockets, APIs, Whisper, Ollama y repositorios. Conserva modismos chilenos y el sentido original.\n"
+        "Añade tildes faltantes y signos de interrogación o exclamación cuando corresponda.\n"
+        "Prohibido resumir, reordenar, cambiar la cantidad de líneas o inventar contenido. "
+        f"Devuelve exactamente {len(originals)} líneas corregidas, en el mismo orden.\n"
+        'Responde solo con JSON: {"lineas": ["texto 1", "texto 2", ...]}.\n\n'
+        f"LÍNEAS NUMERADAS:\n{numbered}"
+    )
+    try:
+        raw = client.generate(
+            prompt,
+            temperature=0.1,
+            response_format=SUBTITLE_CORRECTION_FORMAT,
+            system=SUBTITLE_CORRECTION_SYSTEM_PROMPT,
+        )
+        corrected = raw.get("lineas", raw.get("lines"))
+        if not isinstance(corrected, list) or len(corrected) != len(originals):
+            return transcript
+        cleaned = [re.sub(r"\s+", " ", str(line)).strip() for line in corrected]
+        if any(not line for line in cleaned):
+            return transcript
+    except ClipError:
+        return transcript
+    except Exception:
+        return transcript
+
+    replacements = {id(segment): cleaned[index] for index, segment in enumerate(selected)}
+    new_segments: list[Any] = []
+    for segment in transcript.segments:
+        correction = replacements.get(id(segment))
+        if correction is None:
+            new_segments.append(segment)
+            continue
+        tags = re.findall(r"\[[^\]]+\]", segment.text)
+        base = _strip_bracket_tags(correction)
+        text = f"{base} {' '.join(tags)}".strip() if tags else base
+        new_segments.append(replace(segment, text=text))
+    return Transcript(segments=new_segments, language=transcript.language, duration=transcript.duration)
 
 
 def analyze_transcript(

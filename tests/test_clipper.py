@@ -41,10 +41,12 @@ from clipper.media import (
     safe_stem,
     video_hw_filter,
 )
-from clipper.ollama import OllamaClient, chunk_transcript, selection_prompt
+from clipper.ollama import OllamaClient, chunk_transcript, polish_clip_subtitles, selection_prompt
 from clipper.schema import (
     ClipCandidate,
     ClipSettings,
+    HOLD_TAIL,
+    MIN_DISPLAY_SECONDS,
     Segment,
     Transcript,
     ass_from_transcript,
@@ -63,6 +65,7 @@ from clipper.schema import (
     source_url_with_timestamp,
     write_clip_text,
 )
+from clipper.transcribe import DEFAULT_WHISPER_PROMPT, transcribe_audio
 from clipper.vision import build_keyframe_command, parse_visual_layout
 
 
@@ -154,7 +157,7 @@ class TranscriptTests(unittest.TestCase):
         self.assertIn(r"{\1c&H00FFFFFF&}ESTE", ass)
         self.assertIn(r"{\1c&H00CBEB91&}HOOK", ass)
         self.assertIn(r"{\1c&H00CBEB91&}PRINCIPAL", ass)
-        self.assertIn(r"\fscx92\fscy92\t(0,70,\fscx104\fscy104)", ass)
+        self.assertIn(r"\fscx96\fscy96\t(0,90,\fscx100\fscy100)", ass)
         self.assertIn(r"\k", ass)
         self.assertIn(r"\1c&H0000E5FF&", ass)
         self.assertNotIn("0:00:30", ass)
@@ -162,8 +165,8 @@ class TranscriptTests(unittest.TestCase):
         dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue: 0,")]
         for dialogue in dialogues:
             text = dialogue.rsplit(",,", 1)[1]
-            plain = re.sub(r"\{[^}]*\}", "", text).strip()
-            self.assertLessEqual(len(plain.split()), 3)
+            plain = re.sub(r"\{[^}]*\}", "", text).replace("\\N", " ").strip()
+            self.assertLessEqual(len(plain.split()), 6)
 
     def test_ass_falls_back_to_first_five_title_words(self) -> None:
         ass = ass_from_transcript(
@@ -687,6 +690,9 @@ class DiagramZoomTests(unittest.TestCase):
         args = build_parser().parse_args(["video.mp4"])
         self.assertEqual(args.diagram_zoom, "auto")
         self.assertEqual(args.split_webcam, "auto")
+        self.assertEqual(args.whisper_model, "medium")
+        self.assertEqual(args.whisper_prompt, DEFAULT_WHISPER_PROMPT)
+        self.assertFalse(args.no_polish_subtitles)
 
 
 class VideoEnhancementTests(unittest.TestCase):
@@ -793,7 +799,10 @@ class FasterWhisperTests(unittest.TestCase):
 
         self.assertEqual(transcript.segments[0].text, "hola")
         self.assertIs(captured["vad_filter"], True)
-        self.assertEqual(captured["vad_parameters"], dict(min_silence_duration_ms=600))
+        self.assertEqual(
+            captured["vad_parameters"], dict(min_silence_duration_ms=750, speech_pad_ms=250)
+        )
+        self.assertEqual(captured["initial_prompt"], DEFAULT_WHISPER_PROMPT)
         self.assertEqual(captured["beam_size"], 1)
 
 
@@ -1030,6 +1039,213 @@ class NativeVerticalAndGamingTests(unittest.TestCase):
             dialogue_texts = [line.split(",", 9)[-1].strip() for line in ass.splitlines() if line.startswith("Dialogue:")]
             self.assertFalse(any(text in {"ah", "oh"} for text in dialogue_texts))
             self.assertIn("Gané", ass)
+
+
+class ReadableSubtitleTests(unittest.TestCase):
+    def _dialogues(self, ass: str) -> list[tuple[float, float, str]]:
+        rows: list[tuple[float, float, str]] = []
+        for line in ass.splitlines():
+            if not line.startswith("Dialogue: 0,"):
+                continue
+            fields = line.split(",", 9)
+            rows.append((self._ass_seconds(fields[1]), self._ass_seconds(fields[2]), fields[9]))
+        return rows
+
+    @staticmethod
+    def _ass_seconds(value: str) -> float:
+        hours, minutes, rest = value.split(":")
+        seconds, centiseconds = rest.split(".")
+        return int(hours) * 3600 + int(minutes) * 60 + int(seconds) + int(centiseconds) / 100
+
+    @staticmethod
+    def _plain(text: str) -> str:
+        return re.sub(r"\{[^}]*\}", "", text).replace("\\N", " ").strip()
+
+    @staticmethod
+    def _transcript(tokens: list[tuple[str, float, float]], duration: float) -> Transcript:
+        return Transcript.from_dict(
+            {
+                "idioma": "es",
+                "duracion_segundos": duration,
+                "segmentos": [
+                    {
+                        "inicio": tokens[0][1],
+                        "fin": tokens[-1][2],
+                        "texto": " ".join(token[0] for token in tokens),
+                        "palabras": [
+                            {"inicio": start, "fin": end, "texto": text}
+                            for text, start, end in tokens
+                        ],
+                    }
+                ],
+            }
+        )
+
+    def test_groups_words_splits_long_lines_and_holds_tail_without_overlap(self) -> None:
+        transcript = self._transcript(
+            [
+                ("Esta", 0.0, 0.4),
+                ("parte", 0.5, 0.9),
+                ("del", 1.0, 1.2),
+                ("pipeline", 1.3, 1.8),
+                ("usa", 1.9, 2.1),
+                ("UDP", 2.2, 2.5),
+                ("con", 3.0, 3.2),
+                ("FFmpeg", 3.3, 3.8),
+                ("en", 3.9, 4.0),
+                ("Linux", 4.1, 4.4),
+                ("Fedora", 4.5, 4.8),
+            ],
+            5.0,
+        )
+        dialogues = self._dialogues(ass_from_transcript(transcript, 0.0, 5.0))
+        self.assertEqual(len(dialogues), 2)
+
+        first_start, first_end, first_text = dialogues[0]
+        second_start, second_end, second_text = dialogues[1]
+        self.assertEqual(len(self._plain(first_text).split()), 6)
+        self.assertEqual(len(self._plain(second_text).split()), 5)
+        self.assertIn("\\N", first_text)
+        self.assertAlmostEqual(first_end, 2.5 + HOLD_TAIL, places=2)
+        self.assertGreaterEqual(first_end - first_start, MIN_DISPLAY_SECONDS)
+        self.assertLessEqual(first_end, second_start)
+        self.assertLessEqual(second_end, 5.0)
+        for previous, current in zip(dialogues, dialogues[1:]):
+            self.assertLessEqual(previous[1], current[0])
+
+    def test_short_group_is_extended_to_minimum_display_time(self) -> None:
+        transcript = self._transcript(
+            [
+                ("uno", 0.0, 0.2),
+                ("dos", 0.3, 0.5),
+                ("tres", 0.6, 0.8),
+                ("cuatro", 0.9, 1.0),
+            ],
+            4.0,
+        )
+        dialogues = self._dialogues(ass_from_transcript(transcript, 0.0, 4.0, viral_fx=False))
+        self.assertEqual(len(dialogues), 1)
+        start, end, _ = dialogues[0]
+        self.assertAlmostEqual(end, 1.0 + HOLD_TAIL, places=2)
+        self.assertGreaterEqual(end - start, MIN_DISPLAY_SECONDS)
+
+
+class WhisperPromptTests(unittest.TestCase):
+    def test_transcribe_audio_passes_initial_prompt(self) -> None:
+        transcript = Transcript.from_dict(
+            {"segmentos": [{"inicio": 0.0, "fin": 1.0, "texto": "hola"}]}
+        )
+        captured: dict[str, str] = {}
+
+        def fake_transcribe(audio: Path, model_name: str, language: str, device: str, prompt: str) -> Transcript:
+            captured["model_name"] = model_name
+            captured["prompt"] = prompt
+            return transcript
+
+        with patch("clipper.transcribe._transcribe_faster_whisper", side_effect=fake_transcribe):
+            result = transcribe_audio(
+                Path("audio.wav"),
+                Path("tmp"),
+                model_name="medium",
+                language="es",
+                device="cpu",
+                backend="faster",
+            )
+            self.assertIs(result, transcript)
+            self.assertEqual(captured["prompt"], DEFAULT_WHISPER_PROMPT)
+
+            custom = "Contexto personalizado con UDP y FFmpeg"
+            transcribe_audio(
+                Path("audio.wav"),
+                Path("tmp"),
+                model_name="medium",
+                language="es",
+                device="cpu",
+                backend="faster",
+                whisper_prompt=custom,
+            )
+            self.assertEqual(captured["prompt"], custom)
+
+
+class SubtitlePolishTests(unittest.TestCase):
+    @staticmethod
+    def _transcript() -> Transcript:
+        return Transcript.from_dict(
+            {
+                "idioma": "es",
+                "duracion_segundos": 10.0,
+                "segmentos": [
+                    {
+                        "inicio": 0.0,
+                        "fin": 2.0,
+                        "texto": "udip con ef em eg [PAUSA 1.0s]",
+                        "palabras": [
+                            {"inicio": 0.0, "fin": 0.5, "texto": "udip"},
+                            {"inicio": 0.6, "fin": 1.0, "texto": "con"},
+                            {"inicio": 1.1, "fin": 2.0, "texto": "ef em eg"},
+                        ],
+                    },
+                    {
+                        "inicio": 5.0,
+                        "fin": 8.0,
+                        "texto": "muy bien si cachai",
+                        "palabras": [
+                            {"inicio": 5.0, "fin": 5.6, "texto": "muy"},
+                            {"inicio": 5.7, "fin": 6.3, "texto": "bien"},
+                            {"inicio": 6.4, "fin": 7.0, "texto": "si"},
+                            {"inicio": 7.1, "fin": 8.0, "texto": "cachai"},
+                        ],
+                    },
+                ],
+            }
+        )
+
+    def test_replaces_text_and_keeps_exact_timestamps(self) -> None:
+        class FakeClient:
+            def __init__(self, lines: list[str]) -> None:
+                self.lines = lines
+                self.prompt = ""
+                self.kwargs: dict[str, object] = {}
+
+            def generate(self, prompt: str, **kwargs: object) -> dict[str, object]:
+                self.prompt = prompt
+                self.kwargs = kwargs
+                return {"lineas": self.lines}
+
+        original = self._transcript()
+        client = FakeClient(["UDP con FFmpeg", "Muy bien, ¿cachai?"])
+        result = polish_clip_subtitles(client, original, 0.0, 10.0)
+
+        self.assertEqual(result.segments[0].text, "UDP con FFmpeg [PAUSA 1.0s]")
+        self.assertEqual(result.segments[1].text, "Muy bien, ¿cachai?")
+        for polished, source in zip(result.segments, original.segments):
+            self.assertEqual(polished.start, source.start)
+            self.assertEqual(polished.end, source.end)
+            self.assertEqual(polished.words, source.words)
+        self.assertEqual(original.segments[0].text, "udip con ef em eg [PAUSA 1.0s]")
+        self.assertEqual(client.kwargs["temperature"], 0.1)
+        self.assertIn("UDP", client.prompt)
+        self.assertIn("español de Chile", client.prompt)
+
+    def test_falls_back_when_line_count_changes_or_ollama_fails(self) -> None:
+        class FakeClient:
+            def __init__(self, payload: dict[str, object] | None = None) -> None:
+                self.payload = payload
+
+            def generate(self, prompt: str, **kwargs: object) -> dict[str, object]:
+                if self.payload is None:
+                    raise RuntimeError("Ollama caído")
+                return self.payload
+
+        original = self._transcript()
+        expected = [segment.text for segment in original.segments]
+        for client in (FakeClient({"lineas": ["Solo una línea"]}), FakeClient()):
+            result = polish_clip_subtitles(client, original, 0.0, 10.0)
+            self.assertEqual([segment.text for segment in result.segments], expected)
+            self.assertEqual(
+                [(segment.start, segment.end) for segment in result.segments],
+                [(segment.start, segment.end) for segment in original.segments],
+            )
 
 
 class MiscTests(unittest.TestCase):
