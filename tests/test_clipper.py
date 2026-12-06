@@ -240,7 +240,7 @@ class ClipTests(unittest.TestCase):
         self.assertEqual(clip.score_total, 94)
         self.assertEqual(clip.subestilo, "ironia_y_remate")
         self.assertEqual(clip.hook_visual_pantalla, "TRABAJAR DOMINGOS")
-        self.assertEqual(clip.hashtags, ["humor", "ironia"])
+        self.assertEqual(clip.hashtags, ["tecnologia", "programacion", "humor", "ironia"])
 
     def test_heuristic_fallback(self) -> None:
         clips = heuristic_candidates(sample_transcript(), ClipSettings(2, 5, 15))
@@ -274,7 +274,7 @@ class ClipTests(unittest.TestCase):
         self.assertEqual(output["total_clips"], 1)
         self.assertIn("transcripcion", output["clips"][0])
         self.assertIn("tiktok", output["clips"][0]["publicacion"])
-        self.assertEqual(output["clips"][0]["hashtags"], "#x")
+        self.assertEqual(output["clips"][0]["hashtags"], "#tecnologia #programacion #x #aprendizaje")
 
     def test_source_url_timestamp_normalization(self) -> None:
         self.assertEqual(format_short_timestamp(252.7), "04:12")
@@ -301,10 +301,10 @@ class ClipTests(unittest.TestCase):
         url = "https://www.youtube.com/watch?v=abc123"
         text = clip_post_text(clip, url)
         self.assertIn("=== TÍTULO ===\nT", text)
-        self.assertIn("=== DESCRIPCIÓN (TIKTOK / REELS / SHORTS) ===\nD", text)
-        self.assertIn("🎥 Video completo (minuto 04:12): https://www.youtube.com/watch?v=abc123&t=252s", text)
+        self.assertIn("=== TIKTOK / INSTAGRAM REELS / YOUTUBE SHORTS (SIN URL EXTERNA) ===\nD", text)
+        self.assertIn("🎥 Directo completo (minuto 04:12) en YouTube: @bodegafresh_dev", text)
         self.assertIn(
-            "📌 Mira el contexto completo desde el minuto 04:12 aquí 👉 "
+            "📌 Mira el fragmento completo desde el minuto 04:12 aquí 👉 "
             "https://www.youtube.com/watch?v=abc123&t=252s",
             text,
         )

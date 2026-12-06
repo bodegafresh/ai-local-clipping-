@@ -214,10 +214,113 @@ def normalize_summary(raw: Any) -> dict[str, Any]:
     }
 
 
+_THIRD = re.compile(r"(?:el|la)\s+(?:creador[a]?|autor[a]?|presentador[a]?|speaker|locutor[a]?)\s+(?:menciona|explica|muestra|realiza|habla\s+(?:sobre|de)|comenta|dice)\s*(?:el\s+concepto\s+de\s+|c[oó]mo\s+)?", re.I)
+_GENERIC = re.compile(r"¿?\s*(?:qué\s+(?:piensas|opinas)|te\s+gustó)\s*\?", re.I)
+_NOISE = re.compile(r"\b(?:h?a{3,}h*|eh{2,}|m{3,}|h{3,}|e{3,}|o{3,})\b", re.I)
+_CTA = {
+    "educar": "¿Qué paso te cuesta más? Cuéntame en los comentarios 👇",
+    "vender": "¿Qué problema necesitas resolver? Cuéntame tu caso 👇",
+    "humor": "¿Te pasó algo parecido? Cuenta tu anécdota 👇",
+    "noticias": "¿Cómo afecta esto a tu trabajo? Cuéntame tu caso 👇",
+    "debate": "¿Qué alternativa usarías y por qué? 👇",
+    "gaming": "¿Qué jugada habrías hecho tú en ese momento? 👇",
+    "auto": "¿Cómo resuelves tú este problema? Cuéntame tu método 👇",
+}
+
+
+def _without_links(text: str) -> str:
+    return re.sub(r"(?:https?://|www\.)[^\s<>]+", "", text, flags=re.I).strip()
+
+
+def sanitize_social_copy(text: str, *, style: str = "auto", is_hook: bool = False) -> str:
+    text = _without_links(text)
+    text = _THIRD.sub("", text)
+    text = re.sub(r"en este video se explica\s*", "", text, flags=re.I)
+    text = re.sub(r"¡?mencion[ée]\s+['\"‘“].+?['\"’”]!?(?:\s*)", "", text, flags=re.I)
+    text = _GENERIC.sub(lambda _: _CTA.get(style, _CTA["auto"]), text)
+    text = _NOISE.sub("", text)
+    text = "\n".join(re.sub(r"[ \t]+", " ", line).strip() for line in text.splitlines()).strip()
+    text = text.strip(" \t\n\"'¡!«»")
+    if is_hook:
+        text = " ".join(re.findall(r"[\w]+(?:[-.+][\w]+)*", text)[:5])
+        if len(text.split()) < 2:
+            return ""
+    return text[:1].upper() + text[1:]
+
+
+def social_tags(tags: list[str], style: str = "auto") -> list[str]:
+    general = ["tecnologia", "programacion", "productividad", "inteligenciaartificial"]
+    if style == "gaming":
+        general = ["gaming", "videojuegos"]
+    clean = list(dict.fromkeys(t.lower() for raw in tags for t in re.findall(r"[\w]+", raw)))
+    broad = [t for t in clean if t in general]
+    broad = list(dict.fromkeys(broad + general))[:2]
+    specific = [t for t in clean if t not in general][:3]
+    for tag in ({"gaming": ["gameplay", "jugadas"], "humor": ["humor", "anecdotas"]}.get(style, ["aprendizaje", "tutorial"])):
+        if len(specific) >= 2:
+            break
+        if tag not in specific and tag not in broad:
+            specific.append(tag)
+    return broad + specific
+
+
+def sanitize_candidate(clip: ClipCandidate, style: str = "auto") -> ClipCandidate:
+    clip.title = sanitize_social_copy(clip.title, style=style) or "Clip destacado"
+    clip.description = sanitize_social_copy(clip.description, style=style)
+    clip.titulo_corto = (sanitize_social_copy(clip.titulo_corto, style=style) or clip.title)[:100]
+    clip.hook_visual_pantalla = (sanitize_social_copy(clip.hook_visual_pantalla, style=style, is_hook=True)
+        or sanitize_social_copy(clip.titulo_corto, style=style, is_hook=True) or "Mira este fragmento")
+    copy = sanitize_social_copy(clip.descripcion_redes or clip.description, style=style)
+    copy = re.sub(r"#[\w]+", "", copy).strip()
+    if not copy:
+        copy = clip.titulo_corto
+    if not any(cue in copy.lower() for cue in ("comenta", "cuéntame", "👇", "comentarios")):
+        copy += "\n" + _CTA.get(style, _CTA["auto"])
+    lines = [line.strip() for line in copy.splitlines() if line.strip()]
+    if len(lines) == 2 and lines[0] != clip.titulo_corto:
+        lines.insert(0, clip.titulo_corto)
+    elif len(lines) == 2:
+        lines.insert(1, clip.description or "Mira cómo lo abordo en este fragmento.")
+    clip.descripcion_redes = "\n".join(lines)
+    clip.hashtags = social_tags(clip.hashtags or clip.tags, style)
+    return clip
+
+
+def filter_low_quality_candidates(candidates: list[ClipCandidate], transcript: Transcript, *,
+                                  style: str = "auto", min_words: int | None = None) -> list[ClipCandidate]:
+    if min_words is not None and min_words < 1:
+        raise ValueError("min_words debe ser positivo")
+    accepted = []
+    for clip in candidates:
+        parts = []
+        for segment in transcript.segments:
+            if segment.end <= clip.start or segment.start >= clip.end:
+                continue
+            if segment.words:
+                parts.extend(w.text for w in segment.words if w.end > clip.start and w.start < clip.end)
+            else:
+                parts.append(segment.text)
+        text = " ".join(parts)
+        words = [w for w in _word_tokens(_NOISE.sub("", _display_text(text)))
+                 if w not in FILLER_TOKENS | {"ya", "bueno"}]
+        peaks, _ = viral_highlight_times(transcript, clip.start, clip.end)
+        minimum = min_words if min_words is not None else (8 if style == "gaming" and peaks else 22)
+        mic = clip.start < 45 and re.search(r"\b(?:ya está funcionando|me escucho|probando audio|se escucha)\b", text, re.I)
+        if len(words) >= minimum and not mic:
+            accepted.append(clip)
+    if not accepted and candidates:
+        best = max(candidates, key=lambda c: (c.score_total, c.score))
+        if "FALLBACK_CALIDAD" not in best.reason:
+            best.reason += " [FALLBACK_CALIDAD: revisar antes de publicar]"
+        return [best]
+    return accepted
+
+
 def normalize_selection(
     raw: dict[str, Any],
     transcript: Transcript,
     settings: ClipSettings,
+    *, style: str = "auto",
 ) -> tuple[dict[str, Any], list[ClipCandidate]]:
     summary = normalize_summary(raw.get("resumen", raw.get("summary", {})))
     duration = transcript.total_duration()
@@ -248,7 +351,7 @@ def normalize_selection(
             tags = [tag.strip() for tag in re.split(r"[,;]", tags) if tag.strip()]
         hashtags = item.get("hashtags", [])
         if isinstance(hashtags, str):
-            hashtags = [tag.strip() for tag in re.split(r"[,;]", hashtags) if tag.strip()]
+            hashtags = re.findall(r"[\w]+", hashtags)
         diagram_roi = _as_roi(item.get("region_diagrama", item.get("diagrama_region")))
         webcam_corner = str(item.get("posicion_webcam", item.get("webcam_esquina", "none"))).strip().lower()
         title = str(item.get("titulo", item.get("title", "Clip destacado"))).strip() or "Clip destacado"
@@ -279,7 +382,7 @@ def normalize_selection(
                 webcam_corner=webcam_corner,
             )
         )
-    return summary, dedupe_candidates(candidates, settings.clip_count)
+    return summary, dedupe_candidates([sanitize_candidate(c, style) for c in candidates], settings.clip_count)
 
 
 def detect_gaming_style(transcript: Transcript, native_vertical: bool) -> bool:
@@ -334,13 +437,13 @@ def heuristic_candidates(transcript: Transcript, settings: ClipSettings, style: 
                 start=start,
                 end=end,
                 title=segments[index].text[:70].strip() or "Clip destacado",
-                description="Fragmento seleccionado automáticamente por contenido destacado.",
+                description=segments[index].text.strip(),
                 tags=["clips", "podcast", "highlights"],
                 reason="Selección heurística: Ollama no devolvió clips válidos.",
                 score=0.0,
             )
         )
-    return sorted(chosen, key=lambda clip: clip.start)
+    return sorted([sanitize_candidate(c, style) for c in chosen], key=lambda clip: clip.start)
 
 
 def build_output(
@@ -376,9 +479,10 @@ def build_output(
         text_file = render_dir / f"{clip_id}.txt" if render_dir else None
         link = source_url_with_timestamp(source_url, clip.start)
         stamp = format_short_timestamp(clip.start)
-        hashtags = _hashtags((clip.hashtags or clip.tags)[:5])
-        title = clip.titulo_corto or clip.title
-        description = clip.descripcion_redes or clip.description
+        hashtags = _hashtags(clip.hashtags or social_tags(clip.tags))
+        publication = publication_fields(clip, source_url)
+        title = publication["tiktok"]["titulo"]
+        description = _without_links(clip.descripcion_redes or clip.description)
         rendered_clips.append(
             {
                 "id": clip_id,
@@ -416,15 +520,7 @@ def build_output(
                     "recorte": list(crop) if crop else None,
                     "subtitulos_incrustados": subtitles_burned and srt_file is not None,
                 },
-                "publicacion": {
-                    "tiktok": {"titulo": title[:150], "descripcion": f"{description}\n\n{hashtags}".strip()},
-                    "instagram_reels": {"titulo": title[:220], "descripcion": f"{description}\n\n{hashtags}".strip()},
-                    "youtube_shorts": {
-                        "titulo": title[:100],
-                        "descripcion": f"{description}\n\n{hashtags}".strip(),
-                        "tags": ", ".join(clip.tags),
-                    },
-                },
+                "publicacion": publication,
                 "miniatura_tiempo": round(clip.start + min(2.0, (clip.end - clip.start) / 4), 3),
                 "archivo": str(video_file) if video_file and video_file.exists() else None,
                 "subtitulos": str(srt_file) if srt_file and srt_file.exists() else None,
@@ -529,27 +625,33 @@ def primer_comentario_fijado(clip: ClipCandidate, source_url: str | None) -> str
     if not link:
         return None
     stamp = format_short_timestamp(clip.start)
-    return f"📌 Mira el contexto completo desde el minuto {stamp} aquí 👉 {link}"
+    return f"📌 Mira el fragmento completo desde el minuto {stamp} aquí 👉 {link}"
+
+
+def publication_fields(clip: ClipCandidate, source_url: str | None = None) -> dict[str, Any]:
+    title = _without_links(clip.titulo_corto or clip.title)
+    description = _without_links(clip.descripcion_redes or clip.description)
+    stamp = format_short_timestamp(clip.start)
+    attribution = f"🎥 Directo completo (minuto {stamp}) en YouTube: @bodegafresh_dev"
+    body = "\n\n".join(filter(None, [description, attribution, _hashtags((clip.hashtags if len(clip.hashtags) in (4, 5) else social_tags(clip.hashtags or clip.tags)))]))
+    return {
+        "descripcion_sin_link": body,
+        "primer_comentario_link": primer_comentario_fijado(clip, source_url),
+        "youtube_video_relacionado": f"Vincula el directo mediante Video relacionado; minuto {stamp}.",
+        "tiktok": {"titulo": title[:150], "descripcion": body},
+        "instagram_reels": {"titulo": title[:220], "descripcion": body},
+        "youtube_shorts": {"titulo": title[:100], "descripcion": body, "tags": ", ".join(clip.tags)},
+    }
 
 
 def clip_post_text(clip: ClipCandidate, source_url: str | None = None) -> str:
-    title = clip.titulo_corto or clip.title
-    description = clip.descripcion_redes or clip.description
-    hashtags = _hashtags((clip.hashtags or clip.tags)[:5])
-    blocks = [
-        f"=== TÍTULO ===\n{title}",
-        f"=== DESCRIPCIÓN (TIKTOK / REELS / SHORTS) ===\n{description}",
-    ]
-    link = source_url_with_timestamp(source_url, clip.start)
-    if link:
-        stamp = format_short_timestamp(clip.start)
-        blocks.append(f"🎥 Video completo (minuto {stamp}): {link}")
-    if hashtags:
-        blocks.append(hashtags)
-    comment = primer_comentario_fijado(clip, source_url)
-    if comment:
-        blocks.append("=== PRIMER COMENTARIO FIJADO (RECOMENDADO PARA REELS / TIKTOK) ===\n" + comment)
-    return "\n\n".join(blocks) + "\n"
+    pub = publication_fields(clip, source_url)
+    return "\n\n".join([
+        "=== TÍTULO ===\n" + pub["tiktok"]["titulo"],
+        "=== TIKTOK / INSTAGRAM REELS / YOUTUBE SHORTS (SIN URL EXTERNA) ===\n" + pub["descripcion_sin_link"],
+        "=== PRIMER COMENTARIO FIJADO (FACEBOOK REELS / X / LINKEDIN) ===\n" + (pub["primer_comentario_link"] or "Sin URL de origen."),
+        "=== YOUTUBE STUDIO (VIDEO RELACIONADO) ===\n" + pub["youtube_video_relacionado"],
+    ]) + "\n"
 
 
 def write_clip_text(path: Path, clip: ClipCandidate, source_url: str | None = None) -> None:
@@ -928,13 +1030,15 @@ def ass_timestamp(seconds: float) -> str:
 
 def clip_metadata(clip: ClipCandidate, index: int, source_url: str | None = None) -> dict[str, Any]:
     return {
+        "publicacion": publication_fields(clip, source_url),
         "rank": clip.rank or index,
         "score_total": round(clip.score_total, 1),
         "subestilo": clip.subestilo,
         "hook_visual_pantalla": clip.hook_visual_pantalla,
-        "titulo_corto": clip.titulo_corto or clip.title,
-        "descripcion_redes": clip.descripcion_redes or clip.description,
-        "hashtags": clip.hashtags or clip.tags,
+        "titulo_corto": _without_links(clip.titulo_corto or clip.title),
+        "descripcion_redes": _without_links(clip.descripcion_redes or clip.description),
+        "razon": clip.reason,
+        "hashtags": clip.hashtags or social_tags(clip.tags),
         "gancho_3s": clip.gancho_3s,
         "source_url": normalize_source_url(source_url),
         "source_url_timestamp": source_url_with_timestamp(source_url, clip.start),

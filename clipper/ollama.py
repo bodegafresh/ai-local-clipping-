@@ -60,7 +60,15 @@ RESPONSE_FORMAT: dict[str, Any] = {
     "required": ["resumen", "clips"],
 }
 
+SOCIAL_RULES = (
+    "Copy solo en primera o segunda persona; nunca El creador, La creadora, El autor, El presentador, El speaker, En este video se explica ni Mencioné una cita inventada. "
+    "Usa tres líneas: gancho concreto, solución demostrada y CTA específico para comentarios; nunca ¿Qué piensas?, ¿Qué opinas? ni ¿Te gustó?. "
+    "Genera 4–5 hashtags separados, dos generales y dos o tres del tema. No incluyas URLs. "
+    "Prioriza automatización, finanzas, productividad, ahorro de tiempo y errores reales; descarta saludos, pruebas de audio y charla vacía. "
+)
+
 SYSTEM_PROMPT = (
+    SOCIAL_RULES +
     "Eres un editor profesional de clips virales para TikTok, Instagram Reels y YouTube Shorts. "
     "Trabajas con transcripciones de video en español enriquecidas con etiquetas acústicas. "
     "Razon primero la intención editorial, luego fija los tiempos exactos. "
@@ -340,7 +348,7 @@ def analyze_transcript(
     chunks = chunk_transcript(transcript, chunk_chars)
     if len(chunks) == 1:
         prompt = selection_prompt(chunks[0], settings, style=style)
-        summary, candidates = normalize_selection(client.generate(prompt), transcript, settings)
+        summary, candidates = normalize_selection(client.generate(prompt), transcript, settings, style=style)
         summary["estilo_aplicado"] = _resolve_style(summary, style)
         return summary, candidates
 
@@ -353,7 +361,7 @@ def analyze_transcript(
     all_candidates: list[ClipCandidate] = []
     for number, chunk in enumerate(chunks, start=1):
         raw = client.generate(selection_prompt(chunk, settings_per_chunk, style=style))
-        summary, candidates = normalize_selection(raw, chunk, settings_per_chunk)
+        summary, candidates = normalize_selection(raw, chunk, settings_per_chunk, style=style)
         if summary["general"]:
             summaries.append(summary)
         all_candidates.extend(candidates)
@@ -363,7 +371,7 @@ def analyze_transcript(
         ranking_prompt(all_candidates, settings, transcript.language),
         temperature=0.1,
     )
-    summary, candidates = normalize_selection(raw, transcript, settings)
+    summary, candidates = normalize_selection(raw, transcript, settings, style=style)
     summary["estilo_aplicado"] = _resolve_style(summary, style)
     if not candidates:
         candidates = dedupe_candidates(all_candidates, settings.clip_count)
@@ -385,7 +393,7 @@ def selection_prompt(transcript: Transcript, settings: ClipSettings, *, style: s
         f"PERFIL EDITORIAL ({style}): {style_prompt(style)}\n"
         f"Duración total: {transcript.total_duration():.1f} segundos. Idioma: {transcript.language or 'detectar'}.\n"
         f"Cada clip debe durar entre {settings.min_duration:.0f} y {settings.max_duration:.0f} segundos.\n"
-        f"{gaming_note}"
+        f"{gaming_note}{SOCIAL_RULES}\n"
         "Elige momentos con gancho, tensión, humor, revelación, consejo práctico o cierre memorable. "
         "Cada clip debe entenderse sin contexto previo. No inventes contenido que no esté en la transcripción.\n"
         "Devuelve 'resumen' con: general (2-4 frases), temas (3-6 palabras clave), tono y audiencia.\n"
@@ -394,7 +402,7 @@ def selection_prompt(transcript: Transcript, settings: ClipSettings, *, style: s
         "tags (5-8 palabras clave sin #), razon (por qué puede viralizarse), score (0 a 1), "
         "rank, score_total (1-100), subestilo, gancho_3s, razonamiento_editorial, "
         "evidencia_acustica_visual, hook_visual_pantalla (4-5 palabras), titulo_corto, "
-        "descripcion_redes (copy listo con pregunta abierta) y hashtags (5 sin #).\n"
+        "descripcion_redes (gancho, solución y CTA específico) y hashtags (4-5 sin #).\n"
         "Usa las etiquetas [PAUSA x.xs], [ÉNFASIS ALTO] y [REACCIÓN/RISAS] como evidencia.\n\n"
         "TRANSCRIPCIÓN CON MARCAS DE TIEMPO [inicio-fin]:\n"
         f"{format_transcript(transcript)}\n\n"
@@ -410,7 +418,7 @@ def ranking_prompt(
     return (
         f"Del siguiente listado de candidatos elige los {settings.clip_count} mejores clips para redes sociales.\n"
         f"Idioma: {language or 'detectar'}. Duración deseada: {settings.min_duration:.0f}-{settings.max_duration:.0f} segundos.\n"
-        "Debes devolver exactamente el mismo esquema JSON: resumen general del video completo y clips con "
+        f"{SOCIAL_RULES}Debes devolver exactamente el mismo esquema JSON: resumen general del video completo y clips con "
         "inicio, fin, titulo, descripcion, tags, razon y score. Puedes ajustar ligeramente los tiempos "
         "para mejorar el gancho, sin salir de los límites de duración. Elimina duplicados.\n\n"
         f"CANDIDATOS:\n{json.dumps([item.to_dict() for item in candidates], ensure_ascii=False, indent=2)}\n\n"

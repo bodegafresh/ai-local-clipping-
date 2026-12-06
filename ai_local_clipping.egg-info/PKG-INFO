@@ -4,5 +4,9 @@ Version: 0.1.0
 Summary: CLI local que genera clips para redes sociales con Whisper y Ollama
 Requires-Python: >=3.10
 Requires-Dist: openai-whisper>=20240930
+Requires-Dist: opencv-python-headless>=4.8
 Provides-Extra: faster
 Requires-Dist: faster-whisper>=1.0.0; extra == "faster"
+Provides-Extra: voice
+Requires-Dist: demucs<4.1,>=4.0.0; extra == "voice"
+Requires-Dist: deepfilternet>=0.5.6; extra == "voice"

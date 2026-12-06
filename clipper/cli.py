@@ -38,6 +38,8 @@ from .schema import (
     clip_metadata,
     detect_gaming_style,
     heuristic_candidates,
+    filter_low_quality_candidates,
+    sanitize_candidate,
     normalize_source_url,
     viral_highlight_times,
     write_clip_text,
@@ -108,6 +110,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="auto",
         help="Perfil editorial usado para seleccionar y redactar los clips",
     )
+    parser.add_argument("--min-clip-words", type=int, default=None, help="Mínimo de palabras útiles (22; gaming con pico: 8)")
     vision_group = parser.add_mutually_exclusive_group()
     vision_group.add_argument("--vision", action="store_true", help="Forzar verificación visual con Ollama multimodal")
     vision_group.add_argument("--no-vision", action="store_true", help="Desactivar verificación visual")
@@ -320,6 +323,8 @@ def _render_one_clip(
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.min_clip_words is not None and args.min_clip_words < 1:
+        parser.error("--min-clip-words debe ser positivo")
     workdir = Path(tempfile.mkdtemp(prefix="ai-local-clipping-"))
     timer = StageTimer()
     started = timer.start()
@@ -522,6 +527,17 @@ def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = Non
         warnings=warnings,
     )
     timer.mark("vision_llm", started)
+
+    if args.min_clip_words is not None and args.min_clip_words < 1:
+        raise ClipError("--min-clip-words debe ser positivo")
+    editorial_style = summary.get("estilo_aplicado", effective_style) if effective_style == "auto" else effective_style
+    candidates = filter_low_quality_candidates(candidates, transcript, style=editorial_style, min_words=args.min_clip_words)
+    for rank, clip in enumerate(candidates, 1):
+        clip.rank = rank
+        sanitize_candidate(clip, editorial_style)
+        if "FALLBACK_CALIDAD" in clip.reason:
+            warnings.append("FALLBACK_CALIDAD: ningún clip superó el filtro; revisar antes de publicar.")
+            print(warnings[-1])
 
     render_dir = Path(args.render_dir).expanduser().resolve() if args.render_dir else None
     render_transcripts = [transcript for _ in candidates]

@@ -8,9 +8,13 @@ ai_local_clipping.egg-info/requires.txt
 ai_local_clipping.egg-info/top_level.txt
 clipper/__init__.py
 clipper/__main__.py
+clipper/audio_enrich.py
 clipper/cli.py
+clipper/framing.py
 clipper/media.py
 clipper/ollama.py
 clipper/schema.py
 clipper/transcribe.py
+clipper/vision.py
 tests/test_clipper.py
+tests/test_social_patch.py
