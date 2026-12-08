@@ -3,17 +3,19 @@ from __future__ import annotations
 import base64
 from dataclasses import dataclass
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 import cv2
 import numpy as np
 
 from .framing import _cascade_path
+from .inference import InferenceError, InferenceErrorKind
 from .media import run
 from .ollama import OllamaClient, style_prompt
 from .schema import ClipCandidate, ClipError, ClipSettings, Transcript, _as_roi
 
-VISION_HINTS = ("qwen3-vl", "qwen2-vl", "llava", "vision", "vl")
+VISION_HINTS = ("qwen3-vl", "qwen2-vl", "minicpm-v", "llava", "vision", "vl")
 WEBCAM_CORNERS = {"bottom-right", "bottom-left", "top-right", "top-left", "none"}
 
 
@@ -134,13 +136,25 @@ def detect_layout_cv(
 
 
 def find_vision_model(client: OllamaClient, preferred: str | None = None) -> str | None:
-    names = client.list_models()
+    deadline = monotonic() + min(client.profiles["vision"].timeout, 10)
     if preferred:
-        return preferred if any(preferred in name or name in preferred for name in names) else None
-    for hint in VISION_HINTS:
-        for name in names:
-            if hint in name.lower():
+        name = client.installed_name(preferred, deadline)
+        if name is not None and client.model_capabilities(name, deadline).supports("vision") is True:
+            return name
+        raise InferenceError(
+            InferenceErrorKind.CAPABILITY, f"El modelo visual '{preferred}' no está instalado o no anuncia visión"
+        )
+    names = client.list_models(deadline=deadline)
+    shortlist = list(dict.fromkeys(
+        [name for hint in VISION_HINTS for name in names if hint in name.lower()] + names
+    ))
+    for name in shortlist:
+        try:
+            if client.model_capabilities(name, deadline).supports("vision") is True:
                 return name
+        except InferenceError as exc:
+            if exc.http_status != 404:
+                raise
     return None
 
 

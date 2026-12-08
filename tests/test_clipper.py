@@ -1223,7 +1223,7 @@ class SubtitlePolishTests(unittest.TestCase):
             self.assertEqual(polished.end, source.end)
             self.assertEqual(polished.words, source.words)
         self.assertEqual(original.segments[0].text, "udip con ef em eg [PAUSA 1.0s]")
-        self.assertEqual(client.kwargs["temperature"], 0.1)
+        self.assertEqual(client.kwargs["role"], "subtitles")
         self.assertIn("UDP", client.prompt)
         self.assertIn("español de Chile", client.prompt)
 

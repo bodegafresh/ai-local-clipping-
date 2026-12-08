@@ -107,7 +107,7 @@ Con `--diagram-zoom auto`, el modelo multimodal (o la detección OpenCV de respa
 
 Si la fuente ya es vertical (`height >= width`), se detecta como nativa y se escala directamente a 1080x1920: no se aplican fondo difuminado, recorte facial, Pan & Scan de diagramas ni split-webcam, para no deformar ni perder acción de gameplay. En ese modo se usa audio `studio` transparente sin demucs, se conserva el sonido ambiente del juego y el perfil `auto` puede seleccionar `gaming`.
 
-El perfil de audio se decide con `volumedetect` sobre el primer segundo: `studio` aplica `highpass=f=75,loudnorm=I=-15:TP=-1.5:LRA=11,alimiter=limit=0.95` y omite demucs, `afftdn`, ecualización agresiva y `dynaudnorm`; `noisy` conserva el realce vocal. El audio limpio se calcula una sola vez y se reutiliza en los tres renders mediante `-ss`/`-t`, en vez de repetir demucs por clip. `faster-whisper` usa `beam_size=1`, VAD con 750 ms y `speech_pad_ms=250`, e `initial_prompt` con desarrollo de software, Linux, Fedora, Python, C++, FFmpeg, UDP, WebSockets, GitHub, APIs, Whisper y Ollama. Antes de escribir los SRT/ASS de cada clip, Ollama corrige únicamente las líneas de ese clip con `qwen2.5:7b` a `temperature=0.1`, sin cambiar la cantidad de bloques ni sus tiempos; si falla o cambia el conteo, conserva el texto original de Whisper. Los keyframes se extraen en una sola llamada FFmpeg a 384 px y las peticiones de visión mantienen el modelo cargado 5 minutos.
+El perfil de audio se decide con `volumedetect` sobre el primer segundo: `studio` aplica `highpass=f=75,loudnorm=I=-15:TP=-1.5:LRA=11,alimiter=limit=0.95` y omite demucs, `afftdn`, ecualización agresiva y `dynaudnorm`; `noisy` conserva el realce vocal. El audio limpio se calcula una sola vez y se reutiliza en los tres renders mediante `-ss`/`-t`, en vez de repetir demucs por clip. `faster-whisper` usa `beam_size=1`, VAD con 750 ms y `speech_pad_ms=250`, e `initial_prompt` con desarrollo de software, Linux, Fedora, Python, C++, FFmpeg, UDP, WebSockets, GitHub, APIs, Whisper y Ollama. Antes de escribir los SRT/ASS de cada clip, Ollama corrige únicamente las líneas de ese clip con el modelo textual y `temperature=0.1` por defecto, sin cambiar la cantidad de bloques ni sus tiempos; si falla o cambia el conteo, conserva el texto original de Whisper. Los keyframes se extraen en una sola llamada FFmpeg a 384 px y las peticiones de visión mantienen el modelo cargado 5 minutos.
 
 Cada `clip_XX.txt` separa la descripción de TikTok / Instagram Reels / YouTube Shorts (sin URL externa, con atribución y hashtags), el primer comentario para Facebook Reels / X / LinkedIn (URL con `t=Ns` si existe fuente) y la instrucción de Video relacionado en YouTube Studio. `clip_XX.json` y `clips.json` comparten `publicacion.descripcion_sin_link` y `publicacion.primer_comentario_link` (null sin URL). Separar enlaces es una estrategia editorial, no una garantía de alcance.
 
@@ -115,6 +115,30 @@ Cada `clip_XX.txt` separa la descripción de TikTok / Instagram Reels / YouTube 
 
 
 El CLI imprime al final los tiempos por etapa (`duracion`, `perfil`, `audio_prep`, `whisper`, `audio_enrich`, `ollama_model_check`, `ollama_texto`, `vision_llm`, `subtitle_polish`, `render_total`, `json_output`, `total`) y `clips.json` incluye `tiempos_segundos` y `tiempos_render_por_clip` con `face`, `layout_cv`, `subtitulos`, `ffmpeg_render` y `metadata` por clip.
+
+## Presupuestos de inferencia de Ollama
+
+Cada petición tiene un límite de 180 s, incluida la consulta de capacidades si hace falta. El límite se aplica a la conexión, los encabezados y el cuerpo, incluso cuando el servidor sigue enviando datos. La salida tiene un `num_predict` explícito y un máximo configurable de 4.096 tokens por petición.
+
+| Rol | Contexto solicitado | Tokens de salida | Temperatura |
+| --- | ---: | ---: | ---: |
+| Selección | 16.384 | 4.096 | 0,2 |
+| Ranking | 16.384 | 4.096 | 0,1 |
+| Visión | 8.192 | 768 | 0,1 |
+| Subtítulos | 16.384 | 1.024 | 0,1 |
+
+La penalización por repetición inicial es 1,1. Si el modelo anuncia un contexto máximo menor, se usa ese máximo. La estimación de entrada reserva espacio para plantilla, JSON Schema, salida y fotogramas. Cuando un ranking no cabe, el CLI usa los candidatos ya disponibles y avisa que aplicó ranking determinista. `--chunk-chars` sigue controlando el tamaño inicial de los bloques de selección.
+
+Las opciones `--ollama-timeout`, `--ollama-num-ctx`, `--ollama-num-predict`, `--ollama-temperature`, `--ollama-repeat-penalty` y `--ollama-thinking` tienen prioridad sobre variables por rol, variables generales y valores iniciales, en ese orden. Para variables generales usar `CLIPS_OLLAMA_<OPCIÓN>` y para un rol `CLIPS_OLLAMA_<ROL>_<OPCIÓN>`. Las opciones se escriben como `TIMEOUT`, `NUM_CTX`, `NUM_PREDICT`, `TEMPERATURE`, `REPEAT_PENALTY` y `THINKING`. Roles disponibles para inferencia actual: `SELECTOR`, `RANKING`, `VISION` y `SUBTITLES`. Se conservan `OLLAMA_HOST`, `OLLAMA_MODEL` y `--vision-model`. `CLIPS_OLLAMA_SUBTITLES_MODEL` permite elegir un corrector distinto del modelo textual.
+
+```bash
+CLIPS_OLLAMA_SELECTOR_NUM_PREDICT=2048 CLIPS_OLLAMA_VISION_TIMEOUT=75 \
+  clips raw.mp4 --transcript transcripcion.json --style educar --clips 4
+```
+
+`THINKING=auto` solicita `think: false` si el modelo admite el control booleano. `require-off` exige confirmarlo y `model-default` deja que el modelo decida. La verificación multimodal requiere que `/api/show` anuncie capacidad de visión. `--no-vision` mantiene disponibles el encuadre y la composición local.
+
+Una respuesta válida requiere `done: true`, `done_reason: "stop"` y JSON conforme al contrato local. Las respuestas truncadas, incompletas o fuera de presupuesto producen un error explícito. Si el servidor rechaza específicamente el formato JSON Schema, se vuelve a intentar una vez en modo JSON con el mismo plazo y validación local. La consola presenta por petición el rol, el modelo, el tiempo, los tokens y la velocidad cuando Ollama incluye esas métricas.
 
 ## Formato de `clips.json`
 

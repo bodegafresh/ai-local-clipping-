@@ -12,6 +12,7 @@ from typing import Any
 
 from .audio_enrich import enrich_transcript_with_audio
 from .framing import find_speaker_crop
+from .inference import PROFILE_FIELDS, InferenceMetrics
 from .media import (
     detect_noise_floor,
     download_video,
@@ -103,6 +104,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--ollama-model", default=None, help="Modelo de Ollama (por defecto OLLAMA_MODEL o qwen2.5:7b)")
     parser.add_argument("--ollama-host", default=None, help="URL de Ollama (por defecto OLLAMA_HOST)")
+    inference = parser.add_argument_group("Presupuesto de Ollama")
+    inference.add_argument("--ollama-timeout", type=float, help="Límite total en segundos por petición Ollama")
+    inference.add_argument("--ollama-num-ctx", type=int, help="Ventana de contexto en tokens")
+    inference.add_argument("--ollama-num-predict", type=int, help="Límite de generación en tokens (1–4096)")
+    inference.add_argument("--ollama-temperature", type=float, help="Temperatura de generación")
+    inference.add_argument("--ollama-repeat-penalty", type=float, help="Penalización por repetición")
+    inference.add_argument(
+        "--ollama-thinking", choices=("auto", "require-off", "model-default"),
+        help="Desactivar thinking cuando se admite, exigirlo desactivado o conservar el default del modelo",
+    )
     parser.add_argument("--chunk-chars", type=int, default=12000, help="Tamaño de cada bloque para transcripciones largas")
     parser.add_argument(
         "--style",
@@ -344,6 +355,22 @@ def main(argv: list[str] | None = None) -> int:
             shutil.rmtree(workdir, ignore_errors=True)
 
 
+def _print_inference_metrics(metrics: InferenceMetrics) -> None:
+    def value(data: float | int | None, spec: str = "", unit: str = "") -> str:
+        return f"{format(data, spec)}{unit}" if data is not None else "n/d"
+
+    print(
+        f"Ollama {metrics.role} [{metrics.model}] {metrics.status} en {metrics.elapsed_seconds:.2f}s "
+        f"(carga={value(metrics.load_seconds, '.2f', 's')}, "
+        f"entrada={value(metrics.prompt_tokens)} tokens/{value(metrics.prompt_seconds, '.2f', 's')}, "
+        f"salida={value(metrics.output_tokens)} tokens/{value(metrics.generation_seconds, '.2f', 's')}, "
+        f"{value(metrics.tokens_per_second, '.1f')} tokens/s, "
+        f"límite={metrics.profile.num_predict}, contexto={metrics.profile.num_ctx}, "
+        f"fin={metrics.done_reason or 'n/d'})",
+        file=sys.stdout if metrics.status == "ok" else sys.stderr,
+    )
+
+
 def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = None) -> int:
     timer = timer or StageTimer()
     if args.chunk_chars < 1000:
@@ -351,6 +378,11 @@ def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = Non
     if args.isolate_vocals and args.no_isolate_vocals:
         raise ClipError("--isolate-vocals y --no-isolate-vocals son incompatibles")
 
+    client = OllamaClient(
+        args.ollama_host, args.ollama_model,
+        overrides={field: getattr(args, f"ollama_{field}") for field in PROFILE_FIELDS},
+        on_metrics=_print_inference_metrics,
+    )
     url: str | None = None
     if is_url(args.input):
         url = args.input
@@ -473,7 +505,6 @@ def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = Non
     settings = ClipSettings(args.clips, min_duration, max_duration)
     settings.validate()
 
-    client = OllamaClient(args.ollama_host, args.ollama_model)
     print(f"Analizando con Ollama ({client.model})...")
     started = timer.start()
     client.check_model()
@@ -493,14 +524,18 @@ def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = Non
         timer.mark("vision_model_check", started)
 
     started = timer.start()
+    previous_warnings = len(warnings)
     summary, candidates = analyze_transcript(
         client,
         transcript,
         settings,
         chunk_chars=args.chunk_chars,
         style=effective_style,
+        warnings=warnings,
     )
     timer.mark("ollama_texto", started)
+    for warning in warnings[previous_warnings:]:
+        print(warning, file=sys.stderr)
     if effective_style == "gaming":
         summary["estilo_aplicado"] = "gaming"
 
@@ -546,7 +581,9 @@ def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = Non
         started = timer.start()
         for index, clip in enumerate(candidates):
             try:
-                render_transcripts[index] = polish_clip_subtitles(client, transcript, clip.start, clip.end)
+                render_transcripts[index] = polish_clip_subtitles(
+                    client, transcript, clip.start, clip.end, warnings=warnings
+                )
             except Exception as exc:
                 warnings.append(f"No se pudo pulir clip_{index + 1:02d}: {exc}")
         timer.mark("subtitle_polish", started)
@@ -591,6 +628,7 @@ def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = Non
             warnings.extend(clip_warnings)
             render_details.append(clip_timings)
 
+    warnings.extend(client.warnings)
     output = build_output(
         source=source,
         source_path=video if not url else None,
