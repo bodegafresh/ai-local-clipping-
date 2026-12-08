@@ -1,0 +1,6 @@
+/* Complemento: el tema y sus estilos globales viven en slides.md.
+   Se evita depender de componentes ajenos y se oculta el diálogo flotante
+   que interfería con la transmisión en el segundo episodio. */
+#slidev-goto-dialog, #slidev-goto-dialog *, .slidev-goto-dialog {
+  display:none !important; visibility:hidden !important; pointer-events:none !important;
+}

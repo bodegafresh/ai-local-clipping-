@@ -1,0 +1,17 @@
+{
+  "name": "clipping_rust",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "slidev --open",
+    "build": "slidev build",
+    "export": "slidev export",
+    "check": "node ./scripts/check-slides.mjs",
+    "verify": "npm run check && npm run build"
+  },
+  "dependencies": {
+    "@slidev/cli": "^51.8.2",
+    "@slidev/theme-default": "^0.25.0",
+    "vue": "^3.5.0"
+  }
+}
