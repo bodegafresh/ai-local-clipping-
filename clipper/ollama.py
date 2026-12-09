@@ -114,7 +114,7 @@ SYSTEM_PROMPT = (
 )
 SUBTITLE_CORRECTION_SYSTEM_PROMPT = (
     "Eres un corrector de subtítulos en español de Chile para videos de programación. "
-    "Corriges solo errores fonéticos evidentes, tildes y puntuación. "
+    "Corriges solo errores fonéticos evidentes, palabras pegadas por error, tildes y puntuación. "
     "No resumas, no traduzcas, no cambies el orden ni la cantidad de líneas. "
     "Respondes únicamente con JSON válido."
 )
@@ -614,6 +614,8 @@ def polish_clip_subtitles(
         "Respeta y corrige términos técnicos como UDP, FFmpeg, GitHub, Python, Linux, Fedora, "
         "WebSockets, APIs, Whisper, Ollama y repositorios. Conserva modismos chilenos y el sentido original.\n"
         "Añade tildes faltantes y signos de interrogación o exclamación cuando corresponda.\n"
+        'Separa las palabras pegadas por Whisper, por ejemplo "porrisa" → "por risa", '
+        '"aveces" → "a veces" y "osea" → "o sea". Conserva la cantidad de líneas y sus marcas de tiempo.\n'
         "Prohibido resumir, reordenar, cambiar la cantidad de líneas o inventar contenido. "
         f"Devuelve exactamente {len(originals)} líneas corregidas, en el mismo orden.\n"
         'Responde solo con JSON: {"lineas": ["texto 1", "texto 2", ...]}.\n\n'
