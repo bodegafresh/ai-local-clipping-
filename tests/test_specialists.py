@@ -1,14 +1,15 @@
 from dataclasses import replace
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 from time import monotonic
 import unittest
 from unittest.mock import Mock
 
-from clipper.checkpoints import Checkpoints
+from clipper.checkpoints import Checkpoints, fingerprint
 from clipper.editorial import EditorialCopy, apply_editorial
 from clipper.inference import InferenceError, InferenceErrorKind, RequestBudget
-from clipper.schema import ClipCandidate, ClipSettings, Segment, Transcript, publication_fields
+from clipper.schema import ClipCandidate, ClipSettings, Segment, Transcript, ass_from_transcript, publication_fields
 from clipper.selection import SelectionResult, reconcile_visual
 from clipper.vision import VisualAssessment
 
@@ -49,6 +50,62 @@ class EditorialTests(unittest.TestCase):
             EditorialCopy.from_response({**raw, "evidence": "Mis ahorros subieron mucho"}, SOURCE, "educar")
         with self.assertRaises(ValueError):
             EditorialCopy.from_response({**raw, "title": "Te digo «duplica tu dinero»"}, SOURCE, "educar")
+
+    def test_rejects_non_latin_editorial_text_even_with_grounded_evidence(self):
+        raw = {
+            "title": "Automatiza tus clips con FFmpeg",
+            "description": "Te muestro cómo preparo los clips en Python.",
+            "hook": "Automatiza tus clips",
+            "cta": "Cuéntame qué automatizarías",
+            "hashtags": ["ffmpeg", "automatización"],
+            "evidence": "cómo organizo mis gastos",
+        }
+        self.assertEqual(EditorialCopy.from_response(raw, SOURCE, "educar").title, raw["title"])
+        for field in ("title", "description", "hook", "cta", "hashtags"):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "alfabeto latino"):
+                value = "Automatiza 告别手动剪辑" if field != "hashtags" else ["ffmpeg", "剪辑"]
+                EditorialCopy.from_response({**raw, field: value}, SOURCE, "educar")
+
+    def test_resume_rejects_cached_chinese_and_uses_safe_ass_banner(self):
+        foreign_title = "告别手动剪辑 让智能技术自动完成视频分割"
+        client = Mock()
+        client.telemetry = None
+        client.text_models = {"editorial": "separate"}
+        client.installed_name.return_value = "separate"
+        client.cache_identity.return_value = {"digest": "existing"}
+        raw = {
+            "title": foreign_title,
+            "description": "Te muestro cómo organizo mis gastos.",
+            "hook": foreign_title,
+            "cta": "Cuéntame qué registro usarías",
+            "hashtags": ["gastos"],
+            "evidence": "cómo organizo mis gastos",
+        }
+        client.generate.return_value = raw
+        warnings = []
+        transcript = Transcript([Segment(0, 18, SOURCE)], "es", 18)
+        with TemporaryDirectory() as directory:
+            cache = Checkpoints(Path(directory), resume=True)
+            key = {"version": 1, "model": {"digest": "existing"}, "style": "educar",
+                   "extract": fingerprint(SOURCE), "range": (0, 18)}
+            cache.put("editorial", key, raw)
+            clip, = apply_editorial(client, [candidate()], transcript, "educar", cache=cache,
+                                    budget=RequestBudget(monotonic() + 5), enabled=True, warnings=warnings)
+        client.generate.assert_called_once()
+        self.assertTrue(any("checkpoint editorial incompatible" in warning for warning in warnings))
+        self.assertTrue(any("alfabeto latino" in warning for warning in warnings))
+        ass = ass_from_transcript(transcript, 0, 18, title=clip.titulo_corto, hook=clip.hook_visual_pantalla)
+        banner, = [line for line in ass.splitlines() if line.startswith("Dialogue: 1")]
+        visible = re.sub(r"\{[^}]*\}", "", banner.split(",", 9)[-1]).replace(r"\N", " ")
+        self.assertEqual(visible.casefold(), clip.hook_visual_pantalla.casefold())
+        self.assertNotIn("剪辑", banner)
+        self.assertNotIn("剪辑", publication_fields(clip, None)["descripcion_sin_link"])
+
+    def test_fallback_skips_non_latin_transcript_sentences(self):
+        mixed = "告别手动剪辑。 Ejecuta FFmpeg con Python 3.15."
+        copy = EditorialCopy.fallback(mixed, "educar")
+        self.assertEqual(copy.title, "Ejecuta FFmpeg con Python 3.15.")
+        self.assertEqual(EditorialCopy.fallback("告别手动剪辑", "educar").title, "Mira este fragmento")
 
     def test_fallback_covers_education_productivity_finance_and_gaming(self):
         cases = [
