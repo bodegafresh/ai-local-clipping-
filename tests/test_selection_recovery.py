@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from clipper.inference import InferenceError, InferenceErrorKind as Kind
 from clipper.ollama import OllamaClient
-from clipper.schema import ClipSettings, Segment, Transcript, Word, publication_fields
+from clipper.schema import ClipSettings, Segment, Transcript, Word
 from clipper.selection import RecoveryAction, RecoveryPolicy, plan_blocks, recovery_action, select_clips
 
 
@@ -18,8 +18,7 @@ def transcript_at(*starts):
 
 
 def proposal(start, end, score=0.8):
-    return {"inicio": start, "fin": end, "titulo": "Separa tus dependencias", "descripcion": "Te muestro el contrato.",
-            "tags": ["arquitectura", "python"], "razon": "Demostración técnica", "score": score}
+    return {"inicio": start, "fin": end, "razon": "Demostración técnica", "score": score}
 
 
 def reply(*clips, reason="stop", topics=("software",)):
@@ -113,7 +112,6 @@ class SelectionRecoveryTests(unittest.TestCase):
         self.assertEqual((first.start, first.end, first.reason), (60, 80, "Demostración técnica"))
         self.assertEqual((second.start, second.end), (90, 110))
         self.assertIn("FALLBACK_HEURISTICO", second.reason)
-        self.assertIn("Cuéntame", publication_fields(second)["descripcion_sin_link"])
         self.assertTrue(any("RESULTADO_DEGRADADO" in warning for warning in selection.warnings))
         self.assertEqual(len(self.transport.generations), 2)
         self.assertLess(self.transport.generations[0][1], self.transport.generations[1][1])
@@ -171,19 +169,19 @@ class SelectionRecoveryTests(unittest.TestCase):
         self.assertEqual(len(self.transport.generations), 2)
         repaired = self.transport.generations[1][0]
         self.assertIn("todas las claves requeridas", repaired["prompt"])
-        self.assertNotIn("razonamiento_editorial", repaired["format"]["properties"]["clips"]["items"]["properties"])
+        fields = repaired["format"]["properties"]["clips"]["items"]["properties"]
+        self.assertEqual(set(fields), {"inicio", "fin", "razon", "score", "evidencia"})
         self.assertIn("FALLBACK_HEURISTICO", selection.candidates[0].reason)
 
     def test_truncation_subdivides_and_keeps_both_children(self):
         selection = self.run_selection(
             transcript_at(60, 85),
-            [reply(proposal(64, 79), reason="length"), reply(proposal(60, 80)), reply(proposal(85, 105)), http(400)],
+            [reply(proposal(64, 79), reason="length"), reply(proposal(60, 80)), reply(proposal(85, 105))],
             chunk_chars=2000,
         )
         self.assertEqual([(item.start, item.end) for item in selection.candidates], [(60, 80), (85, 105)])
-        self.assertEqual(len(self.transport.generations), 4)
+        self.assertEqual(len(self.transport.generations), 3)
         self.assertIn("subdividido por truncated", selection.warnings[0])
-        self.assertIn("ranking determinista", selection.warnings[-1])
         for (payload, _), (start, stop) in zip(self.transport.generations[1:3], [(60, 80), (85, 105)]):
             self.assertIn(f"bloque: {start:.3f} a {stop:.3f}", payload["prompt"])
 
@@ -195,26 +193,24 @@ class SelectionRecoveryTests(unittest.TestCase):
         self.assertEqual(self.transport.generations[2][0]["format"], "json")
         self.assertIn("FALLBACK_HEURISTICO", selection.candidates[0].reason)
 
-    def test_ranking_failure_retries_and_keeps_candidates_and_topics(self):
+    def test_local_ranking_preserves_candidates_and_topics_without_a_request(self):
         selection = self.run_selection(
             transcript_at(60, 90),
-            [reply(proposal(60, 80), topics=("python",)), reply(proposal(90, 110), topics=("rust",)), http(503), http(503)],
+            [reply(proposal(60, 80), topics=("python",)), reply(proposal(90, 110), topics=("rust",))],
         )
         self.assertEqual([(item.start, item.end) for item in selection.candidates], [(60, 80), (90, 110)])
         self.assertEqual(selection.summary["temas"], ["python", "rust"])
-        self.assertEqual(len(self.transport.generations), 4)
-        self.assertTrue(any("ranking determinista" in warning for warning in selection.warnings))
+        self.assertEqual(len(self.transport.generations), 2)
 
-    def test_overlapping_candidates_and_invented_rank_are_removed(self):
+    def test_overlapping_and_out_of_window_candidates_are_removed(self):
         source = Transcript([Segment(start, start + 10, TOPIC) for start in (0, 10, 20, 30, 100)], "es", 110)
         selection = self.run_selection(
-            source, [reply(proposal(10, 29.8)), reply(proposal(20, 36)), reply(proposal(80, 95))],
+            source, [reply(proposal(10, 29.8), proposal(80, 95)), reply(proposal(20, 36))],
             count=1, chunk_chars=760,
         )
         self.assertEqual(selection.candidates[0].start, 10)
-        self.assertIn("ranking determinista", " ".join(selection.warnings))
-        ranking_input = self.transport.generations[-1][0]["prompt"].split("CANDIDATOS:\n", 1)[1]
-        self.assertEqual(len(json.loads(ranking_input.split("\n\n", 1)[0])), 1)
+        self.assertEqual(len(selection.alternates), 1)
+        self.assertEqual(len(self.transport.generations), 2)
 
     def test_zero_llm_candidates_and_invalid_heuristics(self):
         empty = self.run_selection(Transcript([Segment(0, 20, "eh em ya")], "es", 20), [reply()], count=1)

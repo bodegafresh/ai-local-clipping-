@@ -8,8 +8,8 @@ Pipeline:
 2. Extrae y limpia el audio a WAV mono 16 kHz con `ffmpeg`: alto-paso 90 Hz, anti-hiss, `afftdn`, realce de presencia vocal a 2.8 kHz, compresión con makeup y `dynaudnorm` frase por frase. Si están instalados, aplica DeepFilterNet antes de FFmpeg; con `--isolate-vocals` usa demucs. Nunca elimina silencios, así que los timestamps siguen alineados con el video.
 3. Transcribe con **Whisper** (palabra por palabra cuando el backend lo permite; `faster-whisper` usa VAD con 750 ms de silencio mínimo y 250 ms de padding, más un prompt inicial con términos de programación, Linux y español de Chile).
 4. Enriquece la transcripción con pausas dramáticas (`[PAUSA x.xs]`), énfasis (`[ÉNFASIS ALTO]`) y reacciones (`[REACCIÓN/RISAS]`) calculadas sobre el WAV limpio.
-5. Resume y elige clips con **Ollama** usando el `--style` editorial (`auto`, `humor`, `noticias`, `vender`, `educar`, `debate`, `gaming`) y, si hay un modelo multimodal como `qwen3-vl:8b`, valida 4 keyframes por candidato con `--vision`. El perfil `gaming` (o `auto` detectado en video vertical con exclamaciones y picos de energía) busca Tensión → Clímax → Reacción y usa un rango de 20-42 s.
-6. Escribe `clips.json` con `estilo_aplicado`, ranking, `score_total`, razonamiento, evidencia acústica/visual y textos listos para publicar; junto a cada MP4 guarda un `.json` de metadatos.
+5. Localiza tramos y evidencia con **Ollama** usando el `--style` editorial (`auto`, `humor`, `noticias`, `vender`, `educar`, `debate`, `gaming`) y, si hay un modelo multimodal como `qwen3-vl:8b`, valida 4 keyframes por candidato con `--vision`. El perfil `gaming` (o `auto` detectado en video vertical con exclamaciones y picos de energía) busca Tensión → Clímax → Reacción y usa un rango de 20-42 s.
+6. Después de fijar los tramos definitivos, el editor de Ollama redacta el copy desde el extracto de cada clip. `clips.json` conserva ranking, evidencia acústica y visual y copy de publicación; cada MP4 tiene sus metadatos en un JSON separado.
  7. Renderiza MP4 verticales 9:16: si `demucs` está disponible, aísla la voz del segmento y mezcla 100 % de voz con 12 % de ambiente; aplica siempre la cadena de alto impacto vocal (`volume=6dB`, realce 2.6/4.5 kHz, compresión 5:1, `dynaudnorm` rápido y `alimiter`) y codifica AAC 192k/48 kHz estéreo. También restaura video SD con `--enhance-video fast` (o `ai` vía Vulkan), encuadra al hablante cuando la detección de rostro es confiable y, si no, muestra el cuadro completo sobre un fondo difuminado. Con `--viral-fx on` (por defecto) añade un HookBanner editorial de 0.0 a 3.8 s (tarjeta oscura semitransparente, texto blanco y últimas dos palabras en menta), subtítulos karaoke agrupados en 4-6 palabras (máx. 34 caracteres, salto `\N` al superar 20, permanencia mínima de 1.25 s y cola de lectura de 0.45 s) con escalada suave de 96% a 100%, micro-zoom de 1.0x a 1.12x en énfasis/pausas (excepto en fuentes verticales nativas), barra de progreso superior en `y=0` y SFX opcionales desde `assets/sfx`; guarda además un SRT relativo al clip.
  8. Detecta diagramas, diapositivas o código con el modelo multimodal (o OpenCV como respaldo) y aplica `--diagram-zoom auto` una vista general completa de 0 a 2.5 s, un recorrido horizontal 1.75x hasta 3.5 s antes del final y un cierre panorámico sin recortar bordes; si además se detecta una webcam en esquina, `--split-webcam auto` la muestra a 440x260 en `y=150` con borde menta sobre el diagrama centrado. El audio se mide en 1 s: con piso < -45 dB usa una cadena de estudio transparente (`loudnorm`) y sin demucs; con más ruido activa el realce vocal. El audio limpio se calcula una sola vez y se reutiliza en cada render con `-ss`/`-t`.
  El render usa `h264_vaapi` cuando hay `/dev/dri/renderD128`, con fallback a `libx264 -preset veryfast`, y procesa hasta 2 clips en paralelo.
@@ -68,7 +68,7 @@ Reutilizar una transcripción (evita volver a correr Whisper):
 clips raw.mp4 --transcript transcripcion.json --transcript-out transcripcion.json
 ```
 
-Para videos muy largos, el CLI divide la transcripción en bloques de `--chunk-chars` caracteres, propone candidatos por bloque y luego pide a Ollama que escoja los mejores.
+Para videos largos, el CLI divide la transcripción en bloques de hasta `--chunk-chars` caracteres, propone candidatos por bloque y los ordena localmente.
 
 ## Opciones principales
 
@@ -122,14 +122,14 @@ Cada petición tiene un límite de 180 s, incluida la consulta de capacidades si
 
 | Rol | Contexto solicitado | Tokens de salida | Temperatura |
 | --- | ---: | ---: | ---: |
-| Selección | 16.384 | 4.096 | 0,2 |
-| Ranking | 16.384 | 4.096 | 0,1 |
+| Selección | 16.384 | 2.048 | 0,2 |
+| Editorial | 16.384 | 768 | 0,2 |
 | Visión | 8.192 | 768 | 0,1 |
 | Subtítulos | 16.384 | 1.024 | 0,1 |
 
-La penalización por repetición inicial es 1,1. Si el modelo anuncia un contexto máximo menor, se usa ese máximo. La estimación de entrada reserva espacio para plantilla, JSON Schema, salida y fotogramas. Cuando un ranking no cabe, el CLI usa los candidatos ya disponibles y avisa que aplicó ranking determinista. `--chunk-chars` sigue controlando el tamaño inicial de los bloques de selección.
+La penalización por repetición inicial es 1,1. Si el modelo anuncia un contexto máximo menor, se usa ese máximo. La estimación de entrada reserva espacio para plantilla, JSON Schema, salida y fotogramas. `--chunk-chars` sigue controlando el tamaño inicial de los bloques de selección.
 
-Las opciones `--ollama-timeout`, `--ollama-num-ctx`, `--ollama-num-predict`, `--ollama-temperature`, `--ollama-repeat-penalty` y `--ollama-thinking` tienen prioridad sobre variables por rol, variables generales y valores iniciales, en ese orden. Para variables generales usar `CLIPS_OLLAMA_<OPCIÓN>` y para un rol `CLIPS_OLLAMA_<ROL>_<OPCIÓN>`. Las opciones se escriben como `TIMEOUT`, `NUM_CTX`, `NUM_PREDICT`, `TEMPERATURE`, `REPEAT_PENALTY` y `THINKING`. Roles disponibles para inferencia actual: `SELECTOR`, `RANKING`, `VISION` y `SUBTITLES`. Se conservan `OLLAMA_HOST`, `OLLAMA_MODEL` y `--vision-model`. `CLIPS_OLLAMA_SUBTITLES_MODEL` permite elegir un corrector distinto del modelo textual.
+Las opciones `--ollama-timeout`, `--ollama-num-ctx`, `--ollama-num-predict`, `--ollama-temperature`, `--ollama-repeat-penalty` y `--ollama-thinking` tienen prioridad sobre variables por rol, variables generales y valores iniciales, en ese orden. Para variables generales usar `CLIPS_OLLAMA_<OPCIÓN>` y para un rol `CLIPS_OLLAMA_<ROL>_<OPCIÓN>`. Las opciones se escriben como `TIMEOUT`, `NUM_CTX`, `NUM_PREDICT`, `TEMPERATURE`, `REPEAT_PENALTY` y `THINKING`. Roles de inferencia del CLI: `SELECTOR`, `EDITORIAL`, `VISION` y `SUBTITLES`. Se conservan `OLLAMA_HOST`, `OLLAMA_MODEL` y `--vision-model`. `CLIPS_OLLAMA_SUBTITLES_MODEL` permite elegir un corrector distinto del modelo textual.
 
 ```bash
 CLIPS_OLLAMA_SELECTOR_NUM_PREDICT=2048 CLIPS_OLLAMA_VISION_TIMEOUT=75 \
@@ -142,13 +142,31 @@ Una respuesta válida requiere `done: true`, `done_reason: "stop"` y JSON confor
 
 ## Recuperación de selección
 
-Selección y ranking comparten un presupuesto de 360 s (`--selection-budget`), incluidas las sondas del modelo, los intentos y las pausas de reintento. El saldo se reparte entre los bloques pendientes. `--selection-requests-per-block` limita el número de peticiones HTTP por bloque original, incluidas sus subdivisiones y el cambio de formato. El valor inicial es 3. `--vision-budget` y `--subtitles-budget` controlan etapas independientes con valores de 120 s y 90 s.
+La selección tiene un presupuesto de 360 s (`--selection-budget`), incluidas las sondas del modelo, los intentos y las pausas de reintento. El saldo se reparte entre los bloques pendientes. `--selection-requests-per-block` limita el número de peticiones HTTP por bloque original, incluidas sus subdivisiones y el cambio de formato. El valor inicial es 3. `--vision-budget` y `--subtitles-budget` controlan etapas independientes con valores de 120 s y 90 s.
 
-Un timeout, un HTTP transitorio o una respuesta inválida puede activar un reintento con pausa acotada. Si hay margen, una respuesta truncada o una entrada fuera de contexto puede dividir el bloque en tramos más cortos. Se conservan las marcas absolutas de la fuente y los candidatos de bloques ya completados. Si falla el ranking, se ordenan y deduplican localmente. Cuando faltan clips, la selección heurística y el texto determinista pueden completar los que superen el filtro de calidad.
+Un timeout, un HTTP transitorio o una respuesta inválida puede activar un reintento con pausa acotada. Si hay margen, una respuesta truncada o una entrada fuera de contexto puede dividir el bloque en tramos más cortos. Se conservan las marcas absolutas de la fuente y los candidatos de bloques ya completados. El ranking ordena y deduplica localmente. Si una revisión visual deja un tramo sin contenido útil o crea un duplicado, el pipeline intenta recuperar un candidato válido. Cuando faltan clips, la selección heurística puede completar los que superen el filtro de calidad.
 
-`advertencias` en `clips.json` identifica las causas, los bloques afectados y cualquier `RESULTADO_DEGRADADO`. Una configuración permanente inválida o la ausencia de clips utilizables termina con código 1. Cancelar con Ctrl+C termina con código 130. La recuperación de B02 conserva los resultados durante la ejecución. La reanudación entre procesos requiere checkpoints.
+`advertencias` en `clips.json` identifica las causas, los bloques afectados y cualquier `RESULTADO_DEGRADADO`. Una configuración permanente inválida o la ausencia de clips utilizables termina con código 1. Cancelar con Ctrl+C termina con código 130. Los checkpoints conservan el trabajo compatible para retomarlo en otra ejecución.
 
 Si la respuesta visual excede el contexto o se trunca, el CLI reintenta con menos fotogramas. Si el formato reducido también falla por tamaño, los clips restantes pasan al encuadre local. En instalaciones de OpenCV sin el clasificador Haar, el modo automático puede usar encuadre completo y mantener la detección local de diagramas.
+
+## Reanudar una ejecución
+
+La caché local guarda la transcripción y el análisis acústico compatibles aunque no se indique `--resume`. Con `--resume` se reutilizan además los bloques de selección, el ranking, la visión, el copy, los subtítulos corregidos y los renders publicados y verificados. Repite el comando con el mismo `--render-dir` para reutilizar MP4 existentes. El contenido descargado se valida por su huella tras cada adquisición.
+
+La caché usa `$XDG_CACHE_HOME/ai-local-clipping` o `~/.cache/ai-local-clipping`. `--cache-dir` cambia la ubicación y `--no-cache` desactiva lecturas y escrituras de checkpoints. `--force-stage` es repetible y acepta `transcript`, `enrichment`, `selection`, `ranking`, `vision`, `editorial`, `subtitles`, `render` y `export`. Los manifiestos privados de cada ejecución quedan bajo `runs/`. La compatibilidad del modelo de Ollama se comprueba con el digest informado por el servidor.
+
+## Copy editorial por clip
+
+El editor redacta título, hook de hasta cinco palabras, descripción, CTA y 4–5 hashtags. Puede usar el modelo textual de selección o un modelo independiente mediante `--editorial-model` o `CLIPS_OLLAMA_EDITORIAL_MODEL`. Su presupuesto por ejecución es de 75 s y se ajusta con `--editorial-budget`. El resultado se contrasta con el extracto del tramo final. Un modelo caído, una cita sin respaldo o una cifra ausente del extracto activa el copy determinista y deja constancia en las advertencias. `--no-editorial` elige directamente el copy local. `--no-vision` omite Ollama multimodal y conserva el encuadre local.
+
+Ejemplo para retomar una corrida con el mismo video y la misma salida:
+
+```bash
+python3 -m clipper video.mp4 --resume --style educar --render-dir ./renders -o ./clips.json
+```
+
+Para cambiar solo la redacción, repite el comando con `--force-stage editorial`. El MP4 puede reutilizarse si los campos quemados en el video siguen iguales. Los checkpoints se conservan en disco hasta que se retiren localmente.
 
 ## Formato de `clips.json`
 

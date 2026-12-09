@@ -117,7 +117,7 @@ class OllamaClientTests(unittest.TestCase):
         self.assertEqual(client.chat_with_images("vl", "layout", ["image"]), VISION)
         payloads = [payload for payload, _ in client.transport.generation]
         options = [item["options"] for item in payloads]
-        self.assertEqual([item["num_predict"] for item in options], [4096, 4096, 1024, 768, 768])
+        self.assertEqual([item["num_predict"] for item in options], [2048, 4096, 1024, 768, 768])
         self.assertEqual([item["temperature"] for item in options], [0.2, 0.1, 0.1, 0.2, 0.1])
         self.assertTrue(all(item["repeat_penalty"] == 1.1 for item in options))
         self.assertEqual(options[-1]["num_ctx"], 8192)
@@ -246,20 +246,18 @@ class OllamaClientTests(unittest.TestCase):
         self.assertEqual(error.exception.kind, ErrorKind.INPUT_BUDGET)
         self.assertEqual(client.transport.generation, [])
 
-    def test_oversized_ranking_uses_existing_candidates_and_warns(self):
-        first = {"inicio": 0, "fin": 18, "titulo": "Primero", "descripcion": "", "tags": [], "razon": "a" * 9000, "score": 0.9}
-        second = {**first, "inicio": 20, "fin": 38, "titulo": "Segundo", "score": 0.8}
+    def test_selection_does_not_send_the_ranking_pool_to_ollama(self):
+        first = {"inicio": 0, "fin": 18, "razon": "Primer momento", "score": 0.9}
+        second = {**first, "inicio": 20, "fin": 38, "razon": "Segundo momento", "score": 0.8}
         client = self.client([generated({**SELECTION, "clips": [first]}), generated({**SELECTION, "clips": [second]})])
-        with patch.dict(client.profiles, {"ranking": InferenceProfile(num_ctx=5120, num_predict=2048)}):
-            transcript = Transcript([Segment(0, 18, "a" * 900), Segment(20, 38, "b" * 900)], "es", 38)
-            warnings = []
-            summary, candidates = analyze_transcript(
-                client, transcript, ClipSettings(2, 10, 20), chunk_chars=1000, style="educar", warnings=warnings
-            )
+        wordy = "arquitectura " * 60
+        transcript = Transcript([Segment(0, 18, wordy), Segment(20, 38, wordy)], "es", 38)
+        summary, candidates = analyze_transcript(
+            client, transcript, ClipSettings(2, 10, 20), chunk_chars=1000, style="educar"
+        )
         self.assertEqual(len(client.transport.generation), 2)
         self.assertEqual([candidate.start for candidate in candidates], [0, 20])
         self.assertEqual(summary["estilo_aplicado"], "educar")
-        self.assertIn("ranking determinista", warnings[0])
 
 
 @contextmanager

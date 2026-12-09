@@ -159,6 +159,13 @@ class ClipCandidate:
     diagram_roi: tuple[float, float, float, float] | None = None
     webcam_corner: str = "none"
 
+    @classmethod
+    def from_checkpoint(cls, payload: dict[str, Any]) -> ClipCandidate:
+        values = dict(payload)
+        if values.get("diagram_roi") is not None:
+            values["diagram_roi"] = tuple(values["diagram_roi"])
+        return cls(**values)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "inicio": round(self.start, 3),
