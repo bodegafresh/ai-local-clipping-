@@ -224,6 +224,10 @@ def normalize_summary(raw: Any) -> dict[str, Any]:
 _THIRD = re.compile(r"(?:el|la)\s+(?:creador[a]?|autor[a]?|presentador[a]?|speaker|locutor[a]?)\s+(?:menciona|explica|muestra|realiza|habla\s+(?:sobre|de)|comenta|dice)\s*(?:el\s+concepto\s+de\s+|c[oó]mo\s+)?", re.I)
 _GENERIC = re.compile(r"¿?\s*(?:qué\s+(?:piensas|opinas)|te\s+gustó)\s*\?", re.I)
 _NOISE = re.compile(r"\b(?:h?a{3,}h*|eh{2,}|m{3,}|h{3,}|e{3,}|o{3,})\b", re.I)
+_HOOK_TRAILING_WORDS = {
+    "en", "de", "del", "para", "por", "con", "sin", "a", "y", "o",
+    "el", "la", "los", "las", "un", "una",
+}
 _CTA = {
     "educar": "Cuéntame en los comentarios: ¿qué tarea repetitiva te gustaría automatizar primero? 👇",
     "vender": "¿Te gustaría implementar algo así en tu negocio o flujo diario? Te leo abajo 👇",
@@ -254,6 +258,12 @@ def _without_links(text: str) -> str:
     return re.sub(r"(?:https?://|www\.)[^\s<>]+", "", text, flags=re.I).strip()
 
 
+def _trim_hook_end(words: list[str]) -> list[str]:
+    while words and words[-1].casefold() in _HOOK_TRAILING_WORDS:
+        words.pop()
+    return words
+
+
 def sanitize_social_copy(
     text: str, *, style: str = "auto", is_hook: bool = False, is_description: bool = False,
 ) -> str:
@@ -266,8 +276,9 @@ def sanitize_social_copy(
     text = "\n".join(re.sub(r"[ \t]+", " ", line).strip() for line in text.splitlines()).strip()
     text = text.strip(" \t\n\"'¡!«»")
     if is_hook:
-        text = " ".join(re.findall(r"[\w]+(?:[-.+][\w]+)*", text)[:5])
-        if len(text.split()) < 2:
+        words = _trim_hook_end(re.findall(r"[\w]+(?:[-.+][\w]+)*", text)[:5])
+        text = " ".join(words)
+        if len(words) < 2:
             return ""
     if is_description:
         lines = [line.strip() for line in re.sub(r"#[\w]+", "", text).splitlines() if line.strip()]
@@ -983,9 +994,12 @@ def _viral_block_text(
 
 
 def _hook_text(hook: str | None, title: str) -> str:
-    source = _display_text(hook or " ".join(title.split()[:5])).upper()
+    source = sanitize_social_copy(_display_text(hook or title), is_hook=True).upper()
     lines = _wrap_ass_text(source, max_chars=22).split("\\N")[:2]
-    words = [word for line in lines for word in line.split()]
+    words = _trim_hook_end(" ".join(lines).split())
+    if len(words) < 2:
+        return ""
+    lines = _wrap_ass_text(" ".join(words), max_chars=22).split("\\N")
     accent_from = len(words) - 2 if len(words) > 3 or len(lines) > 1 else len(words)
     rendered_lines: list[str] = []
     index = 0

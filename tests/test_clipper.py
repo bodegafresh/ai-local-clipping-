@@ -630,7 +630,7 @@ class DiagramZoomTests(unittest.TestCase):
         assert graph is not None
         self.assertIn("crop=w='trunc(iw/1.65/2)*2':h='trunc(ih/1.65/2)*2'", graph)
         self.assertIn("x='(iw-ow)*clip((t-2.200)/14.800,0,1)'", graph)
-        self.assertIn("0.52500*ih", graph)
+        self.assertIn(":y=0,scale=1080:860", graph)
         self.assertIn("enable='gte(t,2.200)*lt(t,17.000)'", graph)
         self.assertIn("pad=1080:1920:0:580:color=0x12171D", graph)
         self.assertNotIn("[webcam]", graph)
