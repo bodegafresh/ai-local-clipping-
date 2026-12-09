@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
@@ -15,11 +16,8 @@ def find_speaker_crop(
     *,
     samples: int = 15,
 ) -> tuple[tuple[int, int, int, int], float] | None:
-    cascade_path = _cascade_path()
-    if cascade_path is None:
-        return None
-    cascade = cv2.CascadeClassifier(str(cascade_path))
-    if cascade.empty():
+    cascade = load_face_cascade()
+    if cascade is None:
         return None
 
     capture = cv2.VideoCapture(str(video))
@@ -79,6 +77,20 @@ def find_speaker_crop(
     consistency = total / sum(weight for _, weight in detections)
     strength = min(1.0, (total / len(times)) * 20)
     return (x, 0, crop_width, height), round(strength * consistency, 3)
+
+
+def load_face_cascade() -> Any | None:
+    classifier = getattr(cv2, "CascadeClassifier", None)
+    if not callable(classifier):
+        return None
+    path = _cascade_path()
+    if path is None:
+        return None
+    try:
+        cascade = classifier(str(path))
+        return None if cascade.empty() else cascade
+    except cv2.error:
+        return None
 
 
 def _cascade_path() -> Path | None:

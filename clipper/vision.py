@@ -9,10 +9,10 @@ from typing import Any
 import cv2
 import numpy as np
 
-from .framing import _cascade_path
+from .framing import load_face_cascade
 from .inference import InferenceError, InferenceErrorKind, RequestBudget
 from .media import run
-from .ollama import OllamaClient, style_prompt
+from .ollama import OllamaClient
 from .schema import ClipCandidate, ClipError, ClipSettings, Transcript, _as_roi
 
 VISION_HINTS = ("qwen3-vl", "qwen2-vl", "minicpm-v", "llava", "vision", "vl")
@@ -40,11 +40,8 @@ def parse_visual_layout(result: dict[str, Any]) -> DiagramLayout:
 
 
 def _detect_webcam_corner(gray: np.ndarray) -> str:
-    cascade_path = _cascade_path()
-    if cascade_path is None:
-        return "none"
-    cascade = cv2.CascadeClassifier(str(cascade_path))
-    if cascade.empty():
+    cascade = load_face_cascade()
+    if cascade is None:
         return "none"
     height, width = gray.shape[:2]
     faces = cascade.detectMultiScale(
@@ -299,6 +296,9 @@ def refine_candidates(
         else ""
     )
     frames_by_clip = None
+    compact = False
+    size_errors = {InferenceErrorKind.TRUNCATED, InferenceErrorKind.INPUT_BUDGET, InferenceErrorKind.OUTPUT_BUDGET}
+    request_options = {"budget": budget} if budget is not None else {}
     for index, clip in enumerate(candidates[:8], start=1):
         if budget is not None and not budget.available():
             if warnings is not None:
@@ -315,26 +315,34 @@ def refine_candidates(
         if not images:
             refined.append(clip)
             continue
+        excerpt = transcript.text_for_range(clip.start, clip.end)[:500]
         prompt = (
-            f"Perfil editorial: {style}. {style_prompt(style)}\n"
+            f"Estilo: {style}. Rango: {clip.start:.1f}–{clip.end:.1f}s. Extracto: {excerpt}\n"
             f"{gaming_note}"
-            f"Texto del candidato ({clip.start:.1f}-{clip.end:.1f}s): "
-            f"{transcript.text_for_range(clip.start, clip.end)}\n"
-            "Evalúa los 4 fotogramas en orden: inicio, pico, desarrollo y cierre. "
-            "Describe coherencia emocional o ironía visual, atractivo para redes y ajusta start_ajustado "
-            "y end_ajustado si la reacción visual ocurre fuera de los límites actuales. "
-            "Indica si contiene un diagrama, diapositiva, código o pantalla con texto en "
-            "'contiene_diagrama_o_texto'. Si es así, devuelve 'region_diagrama' con x_pct, y_pct, w_pct y h_pct "
-            "normalizados entre 0 y 1 alrededor de las cajas o texto importante. "
-            "Indica también 'tiene_webcam_esquina' y 'posicion_webcam' entre bottom-right, bottom-left, "
-            "top-right, top-left o none. Devuelve score_visual de 1 a 100 y una razon breve."
+            "Clasifica los fotogramas adjuntos. Devuelve solo un objeto JSON: "
+            "score_visual (1–100), start_ajustado y end_ajustado (conserva el rango salvo evidencia visual), "
+            "contiene_diagrama_o_texto y, si aplica, region_diagrama con x_pct, y_pct, w_pct, h_pct de 0 a 1. "
+            "Incluye tiene_webcam_esquina y posicion_webcam (bottom-right, bottom-left, top-right, top-left o none). "
+            "Escribe la evidencia en razon con hasta 12 palabras."
         )
         try:
-            result = (client.chat_with_images(model, prompt, images, budget=budget)
-                      if budget is not None else client.chat_with_images(model, prompt, images))
+            try:
+                selected_images = images[::2][:2] if compact else images
+                result = client.chat_with_images(model, prompt, selected_images, **request_options)
+            except InferenceError as exc:
+                if compact or exc.kind not in size_errors or len(images) < 2:
+                    raise
+                compact = True
+                if warnings is not None:
+                    warnings.append(f"Visión Ollama en clip_{index:02d}: {exc}. Se reintenta con menos fotogramas.")
+                result = client.chat_with_images(model, prompt, images[::2][:2], **request_options)
         except ClipError as exc:
             if warnings is not None:
-                warnings.append(f"Verificación visual falló en clip_{index:02d}: {exc}")
+                warnings.append(f"RESULTADO_DEGRADADO: verificación visual falló en clip_{index:02d}: {exc}")
+            if isinstance(exc, InferenceError) and exc.kind in size_errors:
+                if warnings is not None:
+                    warnings.append("Se omiten las peticiones visuales restantes y se conserva el encuadre local.")
+                break
             refined.append(clip)
             continue
 

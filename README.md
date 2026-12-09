@@ -148,6 +148,8 @@ Un timeout, un HTTP transitorio o una respuesta inválida puede activar un reint
 
 `advertencias` en `clips.json` identifica las causas, los bloques afectados y cualquier `RESULTADO_DEGRADADO`. Una configuración permanente inválida o la ausencia de clips utilizables termina con código 1. Cancelar con Ctrl+C termina con código 130. La recuperación de B02 conserva los resultados durante la ejecución. La reanudación entre procesos requiere checkpoints.
 
+Si la respuesta visual excede el contexto o se trunca, el CLI reintenta con menos fotogramas. Si el formato reducido también falla por tamaño, los clips restantes pasan al encuadre local. En instalaciones de OpenCV sin el clasificador Haar, el modo automático puede usar encuadre completo y mantener la detección local de diagramas.
+
 ## Formato de `clips.json`
 
 ```json

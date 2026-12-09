@@ -248,9 +248,9 @@ def _render_one_clip(
             if args.framing == "auto" and confidence < 0.25:
                 crop = None
                 framing_mode = "fit"
-        elif args.framing == "face":
+        else:
             framing_mode = "fit"
-            local_warnings.append(f"No se detectó rostro en clip_{index:02d}; se usó encuadre completo.")
+            local_warnings.append(f"No se detectó rostro en clip_{index:02d}. Se usó encuadre completo.")
     timings["face"] = round(perf_counter() - started, 3)
     if not native_vertical and args.framing == "fit":
         framing_mode = "fit"
