@@ -5,6 +5,7 @@ from enum import Enum
 import http.client
 import json
 import math
+import re
 import socket
 from threading import TIMEOUT_MAX, Event, Lock, Thread, local
 from time import monotonic
@@ -27,6 +28,7 @@ class InferenceErrorKind(str, Enum):
     TIMEOUT = "timeout"
     CONNECTION = "connection"
     HTTP = "http"
+    RESOURCE_EXHAUSTED = "resource_exhausted"
     CAPABILITY = "capability"
     SCHEMA_UNSUPPORTED = "schema_unsupported"
     REQUEST_BUDGET = "request_budget"
@@ -69,7 +71,18 @@ class RequestBudget:
             self.remaining_requests -= 1
 
 
+def is_memory_error(detail: str) -> bool:
+    return bool(re.search(
+        r"out of (?:device |host |gpu )?memory|hiperroroutofmemory|cuda_error_out_of_memory|"
+        r"not enough (?:system |gpu )?memory|requires more (?:system |gpu )?memory|"
+        r"failed to allocate (?:.*(?:buffer|memory|tensor))|unable to allocate .*memory",
+        detail.casefold(),
+    ))
+
+
 def _http_error_kind(status: int, body: bytes) -> InferenceErrorKind:
+    if status in (400, 422, 500, 503, 507) and is_memory_error(body.decode("utf-8", errors="replace")):
+        return InferenceErrorKind.RESOURCE_EXHAUSTED
     if _schema_unsupported(status, body):
         return InferenceErrorKind.SCHEMA_UNSUPPORTED
     if status == 413:
@@ -92,6 +105,7 @@ class InferenceProfile:
     repeat_penalty: float = 1.1
     thinking: str = "auto"
     seed: int | None = None
+    keep_alive: str = "5m"
 
     def __post_init__(self) -> None:
         for name in ("timeout", "temperature", "repeat_penalty"):
@@ -111,6 +125,10 @@ class InferenceProfile:
 
         if self.seed is not None and (type(self.seed) is not int or not 0 <= self.seed <= 2**31 - 1):
             raise ValueError("seed debe ser un entero de 0 a 2147483647")
+
+        match = re.fullmatch(r"(0|[1-9][0-9]{0,4})([smh]?)", self.keep_alive) if isinstance(self.keep_alive, str) else None
+        if not match or int(match[1]) * {"": 1, "s": 1, "m": 60, "h": 3600}[match[2]] > 86400:
+            raise ValueError("keep_alive debe ser una duración de 0 a 24h (ej. 0, 30s, 5m)")
 
     def options(self) -> dict[str, int | float]:
         settings = {
@@ -139,6 +157,7 @@ PROFILE_FIELDS = {
     "repeat_penalty": float,
     "thinking": str,
     "seed": int,
+    "keep_alive": str,
 }
 
 
@@ -238,7 +257,7 @@ class InferenceMetrics:
     request_bytes: int | None = None
     response_bytes: int | None = None
     response_limit_bytes: int | None = None
-    keep_alive: str | None = None
+    keep_alive: str | int | None = None
     effective_timeout_seconds: float | None = None
 
     @property

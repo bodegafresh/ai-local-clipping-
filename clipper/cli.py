@@ -37,13 +37,15 @@ from .media import (
     safe_stem,
     write_ass,
     write_srt,
+    used_software_fallback,
 )
 from .media_checkpoints import (
     EXPORT_EXTENSIONS, MEDIA_EXTENSIONS, binary_identity, publish_clip, render_manifest, restore_enrichment,
     sfx_identity, valid_files, validated_transcript,
 )
 from .ollama import OllamaClient, polish_clip_subtitles
-from .selection import RecoveryPolicy, reconcile_visual, select_clips, validate_seconds
+from .resources import snapshot_resources
+from .selection import RecoveryPolicy, reconcile_visual, select_clips, validate_overlap, validate_seconds
 from .schema import (
     ClipError,
     ClipSettings,
@@ -134,6 +136,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ollama-model", default=None, help="Modelo de Ollama (por defecto OLLAMA_MODEL o qwen2.5:7b)")
     parser.add_argument("--ollama-host", default=None, help="URL de Ollama (por defecto OLLAMA_HOST)")
     inference = parser.add_argument_group("Presupuesto de Ollama")
+    inference.add_argument("--ollama-keep-alive", help="Retención por petición Ollama (ej. 0, 30s, 5m)")
+    parser.add_argument("--resource-report", action="store_true", help="Muestrea RAM, GPU local y modelos en cada transición")
     inference.add_argument("--ollama-timeout", type=float, help="Límite total en segundos por petición Ollama")
     inference.add_argument("--ollama-num-ctx", type=int, help="Ventana de contexto en tokens")
     inference.add_argument("--ollama-num-predict", type=int, help="Límite de generación en tokens (1–4096)")
@@ -159,6 +163,7 @@ def build_parser() -> argparse.ArgumentParser:
     cache.add_argument("--cache-dir", type=Path, help="Directorio privado de checkpoints")
     cache.add_argument("--force-stage", choices=tuple(DEPENDENCIES), action="append", default=[],
                        help="Recalcula una etapa y sus dependientes")
+    parser.add_argument("--chunk-overlap-seconds", type=float, help="Solapamiento entre bloques (0–30 s)")
     parser.add_argument("--chunk-chars", type=int, default=12000, help="Tamaño de cada bloque para transcripciones largas")
     parser.add_argument(
         "--style",
@@ -177,6 +182,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--transcript", default=None, help="Reutilizar transcripción JSON en vez de transcribir")
     parser.add_argument("--transcript-out", default=None, help="Guardar la transcripción en este archivo JSON")
+    parser.add_argument("--render-workers", type=int, choices=(1, 2), default=2,
+                        help="Renders simultáneos. Real-ESRGAN usa un solo worker")
     parser.add_argument("--render-dir", default=None, help="Carpeta donde renderizar los clips en MP4 + SRT + TXT + JSON")
     parser.add_argument(
         "--framing",
@@ -486,6 +493,8 @@ def _run(
         validate_seconds(args.vision_budget)
         validate_seconds(args.subtitles_budget)
         validate_seconds(args.editorial_budget)
+        if args.chunk_overlap_seconds is not None:
+            validate_overlap(args.chunk_overlap_seconds)
     except ValueError as exc:
         raise ClipError(str(exc)) from exc
 
@@ -497,6 +506,15 @@ def _run(
     )
     if args.editorial_model:
         client.text_models["editorial"] = args.editorial_model
+    resource_config = timer.telemetry.resources
+    resource_config["inference_scheduling"] = "serial"
+    resource_config["keep_alive"] = {role: profile.keep_alive for role, profile in client.profiles.items()}
+    resource_config["render_workers_requested"] = args.render_workers
+    resource_config["snapshots"] = []
+
+    def sample(phase: str) -> None:
+        if args.resource_report:
+            resource_config["snapshots"].append(snapshot_resources(client, phase))
     url: str | None = None
     if is_url(args.input):
         url = args.input
@@ -545,6 +563,13 @@ def _run(
     )
     if (args.audio_mode == "studio" or native_vertical) and args.isolate_vocals:
         warnings.append("Modo studio ignoró --isolate-vocals para evitar artefactos.")
+    resource_config["render_encoder_selected"] = encoder
+    resource_config["whisper_backend_requested"] = args.whisper_backend
+    resource_config["whisper_device_requested"] = (
+        args.whisper_device if args.whisper_device in ("cpu", "cuda", "mps") else None
+    )
+    worker_limit = 1 if enhance_mode == "ai" else args.render_workers
+    resource_config["render_workers_limit"] = worker_limit
     if encoder_device is not None:
         print(f"VA-API: {encoder_device}")
 
@@ -644,14 +669,17 @@ def _run(
     settings = ClipSettings(args.clips, min_duration, max_duration)
     settings.validate()
 
+    sample("before_selector")
     print(f"Analizando con Ollama ({client.model}), presupuesto de selección: {policy.seconds:g}s")
     started = timer.start("ollama_texto")
     selection = select_clips(
-        client, transcript, settings, chunk_chars=args.chunk_chars, style=effective_style,
+        client, transcript, settings, chunk_chars=args.chunk_chars,
+        overlap_seconds=args.chunk_overlap_seconds, style=effective_style,
         min_words=args.min_clip_words, policy=policy, cache=cache,
     )
     timer.record("ollama_model_check", selection.model_check_seconds)
     timer.mark("ollama_texto", started + selection.model_check_seconds)
+    sample("after_selector")
     warnings.extend(selection.warnings)
     selection_warnings_end = len(warnings)
     for warning in selection.warnings:
@@ -690,6 +718,8 @@ def _run(
         cache=cache,
     )
     timer.mark("vision_llm", started)
+    if vision_model:
+        sample("after_vision")
 
     editorial_style = summary.get("estilo_aplicado", effective_style) if effective_style == "auto" else effective_style
     candidates = reconcile_visual(
@@ -705,12 +735,14 @@ def _run(
     for warning in warnings[selection_warnings_end:]:
         if "RESULTADO_DEGRADADO" in warning:
             print(warning, file=sys.stderr)
+    if not candidates:
+        raise ClipError("Ningún clip superó la validación final.")
+    if len(candidates) < settings.clip_count:
+        warning = f"RESULTADO_DEGRADADO: {len(candidates)} de {settings.clip_count} clips superaron los filtros."
+        warnings.append(warning)
+        print(warning, file=sys.stderr)
     for rank, clip in enumerate(candidates, 1):
         clip.rank = rank
-        if "FALLBACK_CALIDAD" in clip.reason:
-            warnings.append("FALLBACK_CALIDAD: ningún clip superó el filtro; revisar antes de publicar.")
-            print(warnings[-1])
-            timer.telemetry.event("fallback", "visual_validation", reason="quality_gate", unit=("clip", str(rank)))
 
     render_dir = Path(args.render_dir).expanduser().resolve() if args.render_dir else None
     render_transcripts = [transcript for _ in candidates]
@@ -746,6 +778,7 @@ def _run(
     crops: list[tuple[int, int, int, int] | None] = []
     framing_modes: list[str] = []
     render_details: list[dict[str, float]] = []
+    sample("after_text_specialists")
     if render_dir:
         render_dir.mkdir(parents=True, exist_ok=True)
         started = timer.start("render_total")
@@ -778,11 +811,14 @@ def _run(
             if reusable:
                 print(f"Checkpoint de render reutilizado para clip_{index:02d}")
                 results[index] = saved["result"]
-                timer.telemetry.clip(index, "reused", saved["result"][3])
+                effective_encoder = "libx264" if used_software_fallback(saved["result"][2]) else encoder
+                timer.telemetry.clip(index, "reused", saved["result"][3], encoder=effective_encoder)
             else:
                 jobs.append((index, clip, clip_transcript, key))
         if jobs:
-            print(f"Renderizando {len(jobs)} clips en {render_dir} (2 en paralelo)")
+            workers = min(worker_limit, len(jobs))
+            resource_config["render_workers_used"] = workers
+            print(f"Renderizando {len(jobs)} clips en {render_dir} ({workers} en paralelo)")
             wav = prepared_audio()
 
             def render_job(index, clip, clip_transcript, key):
@@ -803,13 +839,26 @@ def _run(
                     hashes = render_manifest(staging, index, clip.end - clip.start)
                     publish_clip(staging, render_dir, index)
                     cache.put("render", key, {"files": hashes, "result": result})
-                    timer.telemetry.clip(index, "complete", result[3])
+                    effective_encoder = "libx264" if used_software_fallback(result[2]) else encoder
+                    if encoder != effective_encoder:
+                        timer.telemetry.event("fallback", "render", reason="encoder", unit=("clip", str(index)))
+                    timer.telemetry.clip(index, "complete", result[3], encoder=effective_encoder)
                     return result
 
-            with ThreadPoolExecutor(max_workers=2) as executor:
-                futures = [(job[0], executor.submit(render_job, *job)) for job in jobs]
-                for index, future in futures:
-                    results[index] = future.result()
+            if workers == 1:
+                for job in jobs:
+                    results[job[0]] = render_job(*job)
+            else:
+                with ThreadPoolExecutor(max_workers=workers) as executor:
+                    futures = [(job[0], executor.submit(render_job, *job)) for job in jobs]
+                    try:
+                        for index, future in futures:
+                            results[index] = future.result()
+                    except BaseException:
+                        for index, future in futures:
+                            if future.cancel():
+                                timer.telemetry.clip(index, "cancelled")
+                        raise
         rendered_now = {job[0] for job in jobs}
         for index, clip in enumerate(candidates, 1):
             export_key = {"version": 1, "destination": str(render_dir), "index": index,
@@ -829,6 +878,7 @@ def _run(
             warnings.extend(clip_warnings)
             render_details.append(clip_timings)
         timer.mark("render_total", started)
+        sample("after_render")
 
     warnings.extend(cache.warnings)
     warnings.extend(client.warnings)

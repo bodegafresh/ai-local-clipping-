@@ -19,6 +19,7 @@ from .inference import (
     OllamaTransport,
     RequestBudget,
     estimated_input_tokens,
+    is_memory_error,
     resolve_profiles,
     strict_json,
     validate_schema,
@@ -305,7 +306,9 @@ class OllamaClient:
         name, digest = self._model_key(model or self.text_models.get(role, self.model))
         if not digest:
             return None
-        return {"host": self.host, "model": name, "digest": digest, "profile": asdict(self.profiles[role])}
+        profile = asdict(self.profiles[role])
+        profile.pop("keep_alive")  # Residency affects scheduling, not cached content.
+        return {"host": self.host, "model": name, "digest": digest, "profile": profile}
 
     def model_capabilities(
         self, model: str, deadline: float, budget: RequestBudget | None = None,
@@ -444,7 +447,7 @@ class OllamaClient:
                 "model": model_key[0],
                 "stream": False,
                 "format": schema if response_format == "schema" else "json",
-                "keep_alive": "5m",
+                "keep_alive": int(profile.keep_alive) if profile.keep_alive.isdecimal() else profile.keep_alive,
                 "options": profile.options(),
             }
             if chat:
@@ -528,7 +531,9 @@ def _completed_json(
     envelope: dict[str, Any], endpoint: str, profile: InferenceProfile, schema: dict[str, Any]
 ) -> dict[str, Any]:
     if envelope.get("error"):
-        raise InferenceError(InferenceErrorKind.INCOMPLETE, "Ollama devolvió un error en la respuesta")
+        kind = (InferenceErrorKind.RESOURCE_EXHAUSTED if is_memory_error(str(envelope["error"]))
+                else InferenceErrorKind.INCOMPLETE)
+        raise InferenceError(kind, "Ollama devolvió un error en la respuesta")
     if envelope.get("done_reason") == "length":
         raise InferenceError(InferenceErrorKind.TRUNCATED, "Ollama truncó la respuesta por longitud")
     if envelope.get("done") is not True or envelope.get("done_reason") != "stop":

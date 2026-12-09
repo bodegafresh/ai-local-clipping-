@@ -178,6 +178,14 @@ El informe registra el endpoint como ruta de API. Los prompts, las respuestas de
 
 El benchmark llama a los especialistas de producción con el mismo material, separa corridas frías y calientes y guarda informes JSON y CSV. Incluye una matriz textual, una visual y un modo opcional de render completo. [Comandos para Fedora, métricas y rúbrica](benchmarks/README.md).
 
+## Control de recursos y validación local
+
+Usa `--ollama-keep-alive 30s` para fijar la retención en todas las peticiones o configura valores por rol, como `CLIPS_OLLAMA_VISION_KEEP_ALIVE=0`. El valor inicial es cinco minutos. El valor cero pide liberar al terminar esa petición en Ollama. Evalúa ese ajuste en un servidor dedicado a la prueba. Se conservan los contextos y modelos configurados por rol.
+
+`--chunk-overlap-seconds` controla cuánto contexto anterior recibe cada bloque, dentro del límite de caracteres. `--render-workers 1` limita el render a un clip simultáneo. El valor inicial es dos y Real-ESRGAN usa uno. `--resource-report` incluye muestras puntuales de memoria y modelos residentes entre etapas. El informe también registra el encoder seleccionado y el encoder efectivo por clip.
+
+Consulta los [perfiles de comparación para Fedora](benchmarks/README.md#comparar-recursos-en-fedora) y las [pruebas integrales con reanudación](tests/integration/README.md).
+
 ## Formato de `clips.json`
 
 ```json

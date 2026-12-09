@@ -31,7 +31,7 @@ from clipper.media import probe_duration
 from clipper.media_checkpoints import validated_transcript
 from clipper.ollama import OllamaClient, OllamaTransport
 from clipper.schema import ClipCandidate, ClipError, ClipSettings, Transcript
-from clipper.selection import RecoveryPolicy, select_clips
+from clipper.selection import RecoveryPolicy, select_clips, validate_overlap
 from clipper.telemetry import RunTelemetry
 from clipper.vision import detect_layout_cv, refine_candidates
 
@@ -121,6 +121,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--timeout", type=float, default=90.0, help="Segundos por petición")
     parser.add_argument("--budget", type=float, default=180.0, help="Presupuesto en segundos por etapa")
     parser.add_argument("--chunk-chars", type=int, default=1400)
+    parser.add_argument("--chunk-overlap-seconds", type=float, default=15.0)
+    parser.add_argument("--keep-alive", default="5m", help="Retención Ollama por petición")
+    parser.add_argument("--render-workers", type=int, choices=(1, 2), default=2)
+    parser.add_argument("--resource-report", action="store_true", help="Incluye transiciones de recursos en modo pipeline")
     parser.add_argument("--review-pack", action="store_true",
                         help="Genera artefactos locales con copy y rangos para evaluación humana ciega")
     return parser
@@ -129,7 +133,7 @@ def build_parser() -> argparse.ArgumentParser:
 def _configure(client: OllamaClient, args: argparse.Namespace) -> None:
     # A benchmark fixes all sampling controls used here, regardless of CLIPS_OLLAMA_*.
     client.profiles = {
-        role: replace(profile, num_ctx=args.num_ctx, timeout=args.timeout, seed=args.seed)
+        role: replace(profile, num_ctx=args.num_ctx, timeout=args.timeout, seed=args.seed, keep_alive=args.keep_alive)
         for role, profile in INFERENCE_DEFAULTS.items()
     }
     client.timeout = args.timeout
@@ -192,7 +196,8 @@ def _candidate(bounds: tuple[float, float]) -> ClipCandidate:
 def _select(client: OllamaClient, fixture: Fixture, args: argparse.Namespace) -> tuple[dict, dict]:
     result = select_clips(
         client, fixture.transcript, ClipSettings(len(fixture.expected), 15, 35),
-        chunk_chars=args.chunk_chars, style=fixture.style, policy=RecoveryPolicy(args.budget, 3),
+        chunk_chars=args.chunk_chars, overlap_seconds=args.chunk_overlap_seconds,
+        style=fixture.style, policy=RecoveryPolicy(args.budget, 3),
         cache=Checkpoints(None),
     )
     ranges = [(clip.start, clip.end) for clip in result.candidates]
@@ -253,8 +258,12 @@ def _pipeline(
         "--selection-budget", str(args.budget), "--vision-budget", str(args.budget), "--editorial-budget", str(args.budget),
         "--subtitles-budget", str(args.budget), "--clips", str(len(fixture.expected)),
         "--min-duration", "15", "--max-duration", "35", "--chunk-chars", str(args.chunk_chars),
-        "--render-dir", str(work / "render"), "-o", str(output), "--no-cache",
+        "--chunk-overlap-seconds", str(args.chunk_overlap_seconds), "--ollama-keep-alive", args.keep_alive,
+        "--render-workers", str(args.render_workers), "--render-dir", str(work / "render"),
+        "-o", str(output), "--no-cache",
     ]
+    if args.resource_report:
+        flags.append("--resource-report")
     if args.pipeline_vision_model:
         flags += ["--vision", "--vision-model", args.pipeline_vision_model]
     else:
@@ -393,6 +402,8 @@ def _run_trial(
         "generation_tps_median": statistics.median(generated_per_sec) if generated_per_sec else None,
         "deterministic_metrics": metrics, "requests": requests, "stages": report.get("stages", []),
     }
+    if pipeline_report and "resources" in pipeline_report:
+        row["pipeline_resources"] = pipeline_report["resources"]
     return row, review
 
 
@@ -508,6 +519,7 @@ def _ffmpeg_version() -> str | None:
 def run_benchmark(
     args: argparse.Namespace, *, transport_factory=OllamaTransport,
 ) -> Path:
+    validate_overlap(args.chunk_overlap_seconds)
     fixture = Fixture.load(args.fixture)
     environment_client = OllamaClient(args.ollama_host)
     environment_client.transport = transport_factory(environment_client.host)
@@ -572,10 +584,12 @@ def run_benchmark(
 
     configuration = {"preset": "fixed", "seed_requested": args.seed, "num_ctx_requested": args.num_ctx,
                      "timeout_seconds": args.timeout, "stage_budget_seconds": args.budget,
-                     "chunk_chars": args.chunk_chars, "warm_runs_requested": args.warm_runs,
+                     "chunk_chars": args.chunk_chars, "chunk_overlap_seconds": args.chunk_overlap_seconds,
+                     "warm_runs_requested": args.warm_runs, "render_workers": args.render_workers,
+                     "resource_report": args.resource_report,
                      "pipeline_vision_model": args.pipeline_vision_model, "cache": "disabled",
                      "profiles": {role: asdict(replace(profile, num_ctx=args.num_ctx, timeout=args.timeout,
-                                                      seed=args.seed))
+                                                      seed=args.seed, keep_alive=args.keep_alive))
                                   for role, profile in INFERENCE_DEFAULTS.items()}}
     configuration["fingerprint"] = fingerprint(configuration)
     report = {"schema_version": 1, "run_id": run_id, "fixture_sha256": fixture.digest, "video_sha256": video_digest,

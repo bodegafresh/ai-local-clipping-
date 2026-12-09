@@ -59,3 +59,29 @@ Puntúa cada dimensión entre 1 y 5. Usa 1 para un resultado inutilizable o cont
 | Pipeline | Aplica las dimensiones anteriores al resultado final y revisa **subtítulos** y **audio** con el MP4. |
 
 Guarda puntuaciones y notas de revisión por separado de las métricas deterministas. Si evalúas con otro modelo, identifica su digest, prompt y configuración y guarda sus juicios por separado de la revisión humana.
+
+## Comparar recursos en Fedora
+
+La primera medición sobre el fixture sintético usó `qwen2.5:7b`, Ollama 0.40.3 y contexto de 8.192. Ollama informó **4,56 GiB de VRAM del modelo residente**. El selector tardó **45,21 s** de mediana en caliente. El bloque que agotó 2.048 tokens tardó cerca de 35 s y se recuperó por subdivisión. Los intervalos de referencia no coincidieron en esos tres ensayos. El editor tardó **2,62 s** de mediana y cumplió los tres contratos. Estos resultados son una línea base de esa entrada. La calidad editorial y la memoria durante un render requieren mediciones adicionales.
+
+Para comparar modelos, cambia solo `--models`. Para comparar contexto, cambia solo `--num-ctx`. Deja la semilla, los límites de salida, el tamaño de bloque y el solapamiento iguales durante ambas comparaciones.
+
+```bash
+destino="$HOME/Documentos/clips/benchmarks"
+
+python3 -m benchmarks.run_benchmark --output-dir "$destino" --roles selector \
+  --models qwen2.5:7b,qwen3:4b,qwen3:8b --num-ctx 8192 --warm-runs 3
+
+python3 -m benchmarks.run_benchmark --output-dir "$destino" --roles selector \
+  --models qwen2.5:7b,qwen3:4b,qwen3:8b --num-ctx 16384 --warm-runs 3
+
+python3 -m benchmarks.run_benchmark --output-dir "$destino" --roles selector \
+  --models qwen2.5:7b,qwen3:4b,qwen3:8b --num-ctx 8192 --chunk-chars 1000 \
+  --chunk-overlap-seconds 15 --warm-runs 3
+```
+
+Usa la primera corrida como control para cada comparación. Después de seleccionar tamaño de bloque, compara 15 s contra 5 s de solapamiento en otra corrida manteniendo el resto fijo. Evalúa coincidencias, tiempo de los truncamientos, fallbacks y utilidad editorial antes de elegir un perfil. Reserva mayor contexto para el caso que lo necesita. La ventana real y la VRAM observada dependen del modelo, KV cache, imágenes y buffers. `ollama ps` complementa las lecturas puntuales con el reparto CPU/GPU que muestra el servidor.
+
+Para medir la transición a visión y render, agrega `--roles pipeline --pipeline-vision-model qwen3-vl:4b --resource-report --render-workers 1`. Compara con dos workers manteniendo los modelos y demás parámetros fijos. `--keep-alive 30s` permite contrastar retención corta frente a cinco minutos. `--keep-alive 0` solicita liberar el modelo al final de cada petición. Úsalo en un servidor dedicado a la prueba. Interpreta las repeticiones tras una liberación según la residencia observada.
+
+El reporte de recursos distingue la VRAM por modelo que Ollama informa de la memoria total usada en la tarjeta local, cuando Linux publica el dato. Son muestras puntuales antes y después de etapas. Ejecuta las pruebas con una carga de escritorio comparable y reserva memoria para VA-API, FFmpeg y otros programas. No se fija un modelo de producción a partir de un único fixture. [Retención y carga de modelos en Ollama](https://docs.ollama.com/faq).
