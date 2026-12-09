@@ -87,7 +87,7 @@ class CheckpointsTests(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 run(Checkpoints(root), [reply(first), KeyboardInterrupt()], "digest-a")
             result, calls = run(Checkpoints(root, resume=True), [reply(second)], "digest-a")
-            self.assertEqual([c.start for c in result.candidates], [60, 90])
+            self.assertEqual([c.start for c in result.candidates], [59.85, 89.85])
             self.assertIn("90.000", calls[0][0]["prompt"])
             self.assertEqual(len(calls), 1)
             _, calls = run(Checkpoints(root, resume=True), [reply(first), reply(second)], "digest-b")

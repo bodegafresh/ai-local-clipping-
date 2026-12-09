@@ -114,8 +114,8 @@ class SelectionRecoveryTests(unittest.TestCase):
             policy=RecoveryPolicy(12, 1),
         )
         first, second = selection.candidates
-        self.assertEqual((first.start, first.end, first.reason), (60, 80, "Demostración técnica"))
-        self.assertEqual((second.start, second.end), (90, 110))
+        self.assertEqual((first.start, first.end, first.reason), (59.85, 80.35, "Demostración técnica"))
+        self.assertEqual((second.start, second.end), (89.85, 110))
         self.assertIn("FALLBACK_HEURISTICO", second.reason)
         self.assertTrue(any("RESULTADO_DEGRADADO" in warning for warning in selection.warnings))
         self.assertEqual(len(self.transport.generations), 2)
@@ -184,7 +184,7 @@ class SelectionRecoveryTests(unittest.TestCase):
             [reply(proposal(64, 79), reason="length"), reply(proposal(60, 80)), reply(proposal(85, 105))],
             chunk_chars=2000,
         )
-        self.assertEqual([(item.start, item.end) for item in selection.candidates], [(60, 80), (85, 105)])
+        self.assertEqual([(item.start, item.end) for item in selection.candidates], [(59.85, 80.35), (84.85, 105)])
         self.assertEqual(len(self.transport.generations), 3)
         self.assertIn("subdividido por truncated", selection.warnings[0])
         for (payload, _), (start, stop) in zip(self.transport.generations[1:3], [(60, 80), (85, 105)]):
@@ -203,7 +203,7 @@ class SelectionRecoveryTests(unittest.TestCase):
             transcript_at(60, 90),
             [reply(proposal(60, 80), topics=("python",)), reply(proposal(90, 110), topics=("rust",))],
         )
-        self.assertEqual([(item.start, item.end) for item in selection.candidates], [(60, 80), (90, 110)])
+        self.assertEqual([(item.start, item.end) for item in selection.candidates], [(59.85, 80.35), (89.85, 110)])
         self.assertEqual(selection.summary["temas"], ["python", "rust"])
         self.assertEqual(len(self.transport.generations), 2)
 

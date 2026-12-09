@@ -7,7 +7,7 @@ import json
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import sys
 import tempfile
 from pathlib import Path
@@ -54,6 +54,7 @@ from .schema import (
     clip_metadata,
     detect_gaming_style,
     normalize_source_url,
+    snap_clip_to_sentence_boundaries,
     viral_highlight_times,
     write_clip_text,
     clip_post_text,
@@ -187,9 +188,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--render-dir", default=None, help="Carpeta donde renderizar los clips en MP4 + SRT + TXT + JSON")
     parser.add_argument(
         "--framing",
-        choices=("auto", "face", "fit", "center"),
+        choices=("auto", "face", "fit", "fill", "center"),
         default="auto",
-        help="Encuadre vertical: face=foco en el rostro, fit=cuadro completo con fondo difuminado, center=recorte central",
+        help="Encuadre vertical: face=foco en el rostro, fit=cuadro completo, fill=llenar con recorte, center=recorte central",
     )
     parser.add_argument("--no-subtitles", action="store_true", help="No quemar los subtítulos en el video")
     parser.add_argument(
@@ -281,31 +282,35 @@ def _render_one_clip(
     timings: dict[str, float] = {}
     vertical = not args.no_vertical
     presentation_allowed = vertical and not native_vertical
+    auto_layout = args.framing not in {"fill", "face"}
+    diagram_enabled = presentation_allowed and (
+        args.diagram_zoom == "on" or (args.diagram_zoom == "auto" and auto_layout)
+    )
+    detect_webcam = presentation_allowed and (
+        args.split_webcam == "on" or (args.split_webcam == "auto" and auto_layout)
+    )
     srt_path = render_dir / f"clip_{index:02d}.srt"
     ass_path = render_dir / f"clip_{index:02d}.ass"
     viral_fx = args.viral_fx == "on"
     diagram_roi = clip.diagram_roi
     webcam_corner = clip.webcam_corner or "none"
     started = perf_counter()
-    if not presentation_allowed:
+    if not diagram_enabled:
         diagram_roi = None
+    if not detect_webcam:
         webcam_corner = "none"
-    elif (
-        (args.diagram_zoom == "auto" and diagram_roi is None)
-        or (args.split_webcam != "off" and webcam_corner == "none")
-    ):
+    if (diagram_enabled and diagram_roi is None) or (detect_webcam and webcam_corner == "none"):
         layout = detect_layout_cv(video, clip.start, clip.end, workdir / "diagramas", index)
-        diagram_roi = diagram_roi or (layout.roi if layout.has_diagram else None)
-        if webcam_corner == "none":
+        if diagram_enabled and diagram_roi is None and layout.has_diagram:
+            diagram_roi = layout.roi
+        if detect_webcam and webcam_corner == "none":
             webcam_corner = layout.webcam_corner
     timings["layout_cv"] = round(perf_counter() - started, 3)
-    if presentation_allowed and args.diagram_zoom == "on" and diagram_roi is None:
+    if diagram_enabled and args.diagram_zoom == "on" and diagram_roi is None:
         diagram_roi = (0.04, 0.14, 0.92, 0.68)
-    if args.diagram_zoom == "off":
-        diagram_roi = None
     if diagram_roi and args.diagram_zoom == "auto":
         local_warnings.append(f"Diagrama detectado en clip_{index:02d}; se aplicó Pan & Scan.")
-    split_webcam = presentation_allowed and (
+    split_webcam = detect_webcam and (
         args.split_webcam == "on"
         or (args.split_webcam == "auto" and (diagram_roi is not None or webcam_corner != "none"))
     )
@@ -720,6 +725,15 @@ def _run(
         budget=vision_budget,
         cache=cache,
     )
+    aligned = []
+    for clip in candidates:
+        start, end = snap_clip_to_sentence_boundaries(
+            clip.start, clip.end, transcript, min_duration=settings.min_duration,
+            max_duration=settings.max_duration, video_duration=duration,
+        )
+        if end > start:
+            aligned.append(replace(clip, start=start, end=end))
+    candidates = aligned
     timer.mark("vision_llm", started)
     if vision_model:
         sample("after_vision")
@@ -786,7 +800,7 @@ def _run(
         render_dir.mkdir(parents=True, exist_ok=True)
         started = timer.start("render_total")
         shared = {
-            "version": 3, "video": cache.video_sha, "audio": audio_inputs, "fps": source_fps,
+            "version": 4, "video": cache.video_sha, "audio": audio_inputs, "fps": source_fps,
             "encoder": encoder, "encoder_device": str(encoder_device), "native_vertical": native_vertical,
             "opencv": _package_versions("opencv-python", "opencv-python-headless", "opencv-contrib-python",
                                         "opencv-contrib-python-headless")

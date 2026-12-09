@@ -673,6 +673,20 @@ def analyze_transcript(
     return result.summary, result.candidates
 
 
+def selection_duration_guidance(settings: ClipSettings) -> str:
+    ideal_min = max(settings.min_duration, 32)
+    ideal_max = min(settings.max_duration, 50)
+    ideal = (
+        f"El rango ideal es entre {ideal_min:g} y {ideal_max:g} segundos para incluir gancho, explicación y cierre. "
+        if ideal_min <= ideal_max else ""
+    )
+    short = (
+        "Usa 25–28 segundos solo cuando la idea completa realmente dure eso. "
+        if settings.min_duration <= 25 and settings.max_duration >= 28 else ""
+    )
+    return ideal + short + "Empieza y termina en fronteras de oración. Respeta la duración natural de la idea."
+
+
 def selection_prompt(
     transcript: Transcript, settings: ClipSettings, *, style: str = "auto", compact: bool = False,
 ) -> str:
@@ -694,6 +708,7 @@ def selection_prompt(
         f"Duración total: {transcript.total_duration():.1f} segundos. Idioma: {transcript.language or 'detectar'}."
         f"{bounds}\n"
         f"Cada clip debe durar entre {settings.min_duration:.0f} y {settings.max_duration:.0f} segundos.\n"
+        f"{selection_duration_guidance(settings)}\n"
         f"{gaming_note}{SOCIAL_RULES}\n"
         "Elige momentos con gancho, tensión, humor, revelación, consejo práctico o cierre memorable. "
         "Cada clip debe entenderse sin contexto previo. No inventes contenido que no esté en la transcripción.\n"

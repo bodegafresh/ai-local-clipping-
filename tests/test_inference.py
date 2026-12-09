@@ -256,7 +256,7 @@ class OllamaClientTests(unittest.TestCase):
             client, transcript, ClipSettings(2, 10, 20), chunk_chars=1000, style="educar"
         )
         self.assertEqual(len(client.transport.generation), 2)
-        self.assertEqual([candidate.start for candidate in candidates], [0, 20])
+        self.assertEqual([candidate.start for candidate in candidates], [0, 19.85])
         self.assertEqual(summary["estilo_aplicado"], "educar")
 
 
