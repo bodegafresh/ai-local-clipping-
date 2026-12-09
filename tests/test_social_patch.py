@@ -1,10 +1,11 @@
+import re
 import shutil
 import subprocess
 import unittest
 from unittest.mock import Mock, patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from clipper.schema import (ClipCandidate, Transcript, Segment, ClipSettings, sanitize_social_copy,
+from clipper.schema import (ass_from_transcript, ClipCandidate, Transcript, Segment, ClipSettings, sanitize_social_copy,
     sanitize_candidate, filter_low_quality_candidates, clip_metadata, build_output, write_clip_text)
 import cv2
 import numpy as np
@@ -58,6 +59,28 @@ class SocialPatchTests(unittest.TestCase):
         self.assertEqual(filter_low_quality_candidates([a,b],t,min_words=8),[a,b])
     def test_cli(self):
         self.assertEqual(build_parser().parse_args(['x.mp4','--min-clip-words','12']).min_clip_words,12)
+
+    def test_hook_trims_dangling_words(self):
+        for word in ("en", "de", "del", "para", "por", "con", "sin", "a", "y", "o",
+                     "el", "la", "los", "las", "un", "una"):
+            with self.subTest(word=word):
+                hook = f"Convertir archivos de video {word.upper()} clips"
+                self.assertEqual(sanitize_social_copy(hook, is_hook=True), "Convertir archivos de video")
+        self.assertEqual(sanitize_social_copy("Convertir archivos de la", is_hook=True), "Convertir archivos")
+        self.assertEqual(sanitize_social_copy("Convierte en", is_hook=True), "")
+        self.assertEqual(sanitize_social_copy("Convierte videos en clips", is_hook=True), "Convierte videos en clips")
+
+    def test_ass_banner_trims_title_fallback_and_words_cut_by_wrapping(self):
+        transcript = Transcript([Segment(0, 8, "Te muestro la conversión")])
+        for fields, expected in (
+            ({"title": "Convertir archivos de video en clips"}, "CONVERTIR ARCHIVOS DE VIDEO"),
+            ({"hook": "Automatización transcripción de archivosmultimedia"}, "AUTOMATIZACIÓN TRANSCRIPCIÓN"),
+        ):
+            with self.subTest(fields=fields):
+                ass = ass_from_transcript(transcript, 0, 8, **fields)
+                event = next(line for line in ass.splitlines() if ",HookBanner," in line)
+                text = re.sub(r"\{[^}]*\}", "", event.rsplit(",,", 1)[1]).replace(r"\N", " ")
+                self.assertEqual(text, expected)
 
     def test_only_real_questions_close_social_copy(self):
         bodies = (
@@ -116,12 +139,21 @@ class PresentationFramingTests(unittest.TestCase):
         graph = self.graph()
         self.assertIn("scale=760:420:force_original_aspect_ratio=increase:flags=lanczos", graph)
         self.assertIn("crop=760:420,cas=0.35", graph)
-        self.assertIn("overlay=160:135:", graph)
-        self.assertIn("drawbox=x=160:y=135:w=760:h=420:color=0x91EBCB@0.85:t=2", graph)
+        self.assertIn("overlay=160:145:", graph)
+        self.assertIn("drawbox=x=160:y=145:w=760:h=420:color=0x91EBCB@0.85:t=2", graph)
         self.assertIn("x='iw-(trunc(iw*0.30/2)*2)'", graph)
         self.assertIn("y='ih-(trunc(ih*0.26/2)*2)'", graph)
         self.assertIn("scale=1080:860:force_original_aspect_ratio=decrease", graph)
         self.assertIn("pad=1080:1920:0:580:color=0x12171D", graph)
+        self.assertIn(
+            "[diag]drawbox=w='trunc(iw*0.28/2)*2':h='trunc(ih*0.25/2)*2':"
+            "x='iw-(trunc(iw*0.28/2)*2)':y='ih-(trunc(ih*0.25/2)*2)':"
+            "color=0x16191D:t=fill[slide];",
+            graph,
+        )
+        self.assertIn("[slide]split=2[full][detail]", graph)
+        self.assertIn(":y=0,scale=1080:860", graph)
+        self.assertIn("h=580:color=0x0F141B:t=fill", graph)
         self.assertIn("iw/1.65", graph)
         self.assertIn("enable='gte(t,2.200)*lt(t,5.000)'", graph)
         self.assertNotIn("[zoom]", self.graph(duration=5.2))
@@ -132,7 +164,8 @@ class PresentationFramingTests(unittest.TestCase):
             "color=red:s=960x540:r=10:d=8,"
             "drawbox=x=320:y=0:w=320:h=540:color=green:t=fill,"
             "drawbox=x=640:y=0:w=320:h=540:color=blue:t=fill,"
-            "drawbox=x=672:y=400:w=288:h=140:color=white:t=fill"
+            "drawbox=x=0:y=0:w=960:h=28:color=yellow:t=fill,"
+            "drawbox=x=692:y=406:w=268:h=134:color=white:t=fill"
         )
         with TemporaryDirectory() as tmp:
             subtitles = Path(tmp) / "clip.ass"
@@ -152,6 +185,8 @@ class PresentationFramingTests(unittest.TestCase):
         self.assertGreater(frames[2, 900, 650, 2], 220)  # Right column at the end of the pan.
         self.assertGreater(frames[3, 900, 420, 1], 100)  # Panorama restored.
         self.assertTrue(np.all(frames[:, 400, 540] > 240))  # Webcam enlarged.
+        self.assertTrue(np.all(frames[1:3, 720, 540, :2] > 200))  # Header visible throughout pan.
+        self.assertTrue(np.all(frames[[0, 3], 1240, 1000] < 40))  # PiP masked in both panoramas.
         self.assertTrue(np.all(frames[:, 564, 540] > 10))  # Lit canvas between panels.
         self.assertTrue(np.any(frames[0, 1460:1680, :, 1] > 100))  # Captions are below the slide.
 
@@ -184,6 +219,35 @@ class PresentationFramingTests(unittest.TestCase):
         slide[400:, 672:] = 170
         self.assertEqual(self.classify(slide)[0].webcam_corner, "bottom-right")
         self.assertEqual(self.classify(slide[:, ::-1])[0].webcam_corner, "bottom-left")
+
+    def test_small_inset_pip_contour_without_haar_detection(self):
+        slide = np.full((540, 960), 24, np.uint8)
+        cv2.rectangle(slide, (790, 420), (925, 500), 170, -1)
+        self.assertEqual(self.classify(slide)[0].webcam_corner, "bottom-right")
+        self.assertEqual(self.classify(slide[:, ::-1])[0].webcam_corner, "bottom-left")
+        self.assertEqual(self.classify(slide[::-1, :])[0].webcam_corner, "none")
+
+    def test_cli_defaults_to_bottom_right_for_diagrams_without_detected_webcam(self):
+        transcript = Transcript([Segment(60, 80, "Te muestro los pasos")])
+        for flags, native_vertical, expected_split in (
+            ([], False, True),
+            (["--split-webcam", "off"], False, False),
+            (["--no-vertical"], False, False),
+            ([], True, False),
+        ):
+            with self.subTest(flags=flags, native_vertical=native_vertical), TemporaryDirectory() as tmp:
+                args = build_parser().parse_args(["video.mp4", *flags])
+                directory = Path(tmp)
+                with patch("clipper.cli.detect_layout_cv", return_value=DiagramLayout(True, self.ROI)), \
+                        patch("clipper.cli.find_speaker_crop") as speaker, patch("clipper.cli.render_clip") as render:
+                    _render_one_clip(
+                        args, 1, candidate(), Path("video.mp4"), transcript, directory, directory,
+                        "off", "auto", "libx264", None, None, 30, None, "auto", native_vertical,
+                    )
+                speaker.assert_not_called()
+                self.assertEqual(render.call_args.kwargs["split_webcam"], expected_split)
+                self.assertEqual(render.call_args.kwargs["webcam_corner"], "bottom-right" if expected_split else "none")
+                self.assertIsNone(render.call_args.kwargs["crop"])
 
     def test_corner_face_is_low_confidence_but_central_face_is_not(self):
         capture = Mock()

@@ -306,7 +306,8 @@ def _render_one_clip(
     if diagram_roi and args.diagram_zoom == "auto":
         local_warnings.append(f"Diagrama detectado en clip_{index:02d}; se aplicó Pan & Scan.")
     split_webcam = presentation_allowed and (
-        args.split_webcam == "on" or (args.split_webcam == "auto" and webcam_corner != "none")
+        args.split_webcam == "on"
+        or (args.split_webcam == "auto" and (diagram_roi is not None or webcam_corner != "none"))
     )
     if split_webcam and webcam_corner == "none":
         webcam_corner = "bottom-right"
@@ -785,7 +786,7 @@ def _run(
         render_dir.mkdir(parents=True, exist_ok=True)
         started = timer.start("render_total")
         shared = {
-            "version": 2, "video": cache.video_sha, "audio": audio_inputs, "fps": source_fps,
+            "version": 3, "video": cache.video_sha, "audio": audio_inputs, "fps": source_fps,
             "encoder": encoder, "encoder_device": str(encoder_device), "native_vertical": native_vertical,
             "opencv": _package_versions("opencv-python", "opencv-python-headless", "opencv-contrib-python",
                                         "opencv-contrib-python-headless")

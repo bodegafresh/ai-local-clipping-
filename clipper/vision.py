@@ -94,6 +94,21 @@ class VisualAssessment:
 def _has_corner_pip(edges: np.ndarray) -> bool:
     height, width = edges.shape
     corner = edges[int(height * 0.65):, int(width * 0.65):]
+    contours = cv2.findContours(corner, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)[-2]
+    for contour in contours:
+        perimeter = cv2.arcLength(contour, True)
+        polygon = cv2.approxPolyDP(contour, 0.025 * perimeter, True)
+        if len(polygon) != 4 or not cv2.isContourConvex(polygon):
+            continue
+        x, y, w, h = cv2.boundingRect(polygon)
+        if (
+            w >= width * 0.08 and h >= height * 0.07
+            and 0.8 <= w / h <= 2.6
+            and x + w >= corner.shape[1] - width * 0.10
+            and y + h >= corner.shape[0] - height * 0.10
+            and cv2.contourArea(polygon) >= 0.85 * w * h
+        ):
+            return True
     # A flush PiP can have only two visible borders, one along each inside edge.
     top = corner[:int(height * 0.23), int(width * 0.07):]
     left = corner[int(height * 0.07):, :int(width * 0.23)]

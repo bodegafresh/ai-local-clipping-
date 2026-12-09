@@ -56,7 +56,7 @@ DIAGRAM_CLOSE_SECONDS = 3.0
 DIAGRAM_ZOOM = 1.65
 WEBCAM_WIDTH = 760
 WEBCAM_HEIGHT = 420
-WEBCAM_Y = 135
+WEBCAM_Y = 145
 DIAGRAM_Y = 580
 DIAGRAM_HEIGHT = 860
 DIAGRAM_BACKGROUND = "0x12171D"
@@ -663,21 +663,20 @@ def _diagram_fit() -> str:
     )
 
 
-def _diagram_pan_filter(roi: tuple[float, float, float, float], pan_end: float) -> str:
+def _diagram_pan_filter(pan_end: float) -> str:
     # FFmpeg evaluates crop dimensions once and the position on each frame.
     span = pan_end - DIAGRAM_CONTEXT_SECONDS
     pan = f"clip((t-{DIAGRAM_CONTEXT_SECONDS:.3f})/{span:.3f},0,1)"
-    center_y = roi[1] + roi[3] / 2
     return (
         f"crop=w='trunc(iw/{DIAGRAM_ZOOM}/2)*2':h='trunc(ih/{DIAGRAM_ZOOM}/2)*2':"
-        f"x='(iw-ow)*{pan}':y='clip({center_y:.5f}*ih-oh/2,0,ih-oh)',"
+        f"x='(iw-ow)*{pan}':y=0,"
         f"{_diagram_fit()}"
     )
 
 
-def _webcam_crop(corner: str) -> str:
-    width = "trunc(iw*0.30/2)*2"
-    height = "trunc(ih*0.26/2)*2"
+def _corner_box(corner: str, width_ratio: float, height_ratio: float) -> str:
+    width = f"trunc(iw*{width_ratio:.2f}/2)*2"
+    height = f"trunc(ih*{height_ratio:.2f}/2)*2"
     if corner == "bottom-left":
         x, y = "0", f"ih-({height})"
     elif corner == "top-right":
@@ -686,7 +685,7 @@ def _webcam_crop(corner: str) -> str:
         x, y = "0", "0"
     else:
         x, y = f"iw-({width})", f"ih-({height})"
-    return f"crop=w='{width}':h='{height}':x='{x}':y='{y}'"
+    return f"w='{width}':h='{height}':x='{x}':y='{y}'"
 
 
 def build_video_filter_complex(
@@ -713,10 +712,11 @@ def build_video_filter_complex(
     graph: list[str] = []
     diagram_source = source
     if split_webcam:
-        graph.append(f"{source}split=2[web][slide]")
+        graph.append(f"{source}split=2[web][diag]")
+        graph.append(f"[diag]drawbox={_corner_box(webcam_corner, 0.28, 0.25)}:color=0x16191D:t=fill[slide]")
         diagram_source = "[slide]"
         graph.append(
-            f"[web]{_webcam_crop(webcam_corner)},"
+            f"[web]crop={_corner_box(webcam_corner, 0.30, 0.26)},"
             f"scale={WEBCAM_WIDTH}:{WEBCAM_HEIGHT}:force_original_aspect_ratio=increase:flags=lanczos,"
             f"crop={WEBCAM_WIDTH}:{WEBCAM_HEIGHT},cas=0.35,setsar=1[webcam]"
         )
@@ -724,7 +724,7 @@ def build_video_filter_complex(
         graph.extend((
             f"{diagram_source}split=2[full][detail]",
             f"[full]{_diagram_fit()}[panorama]",
-            f"[detail]{_diagram_pan_filter(diagram_roi, pan_end)}[zoom]",
+            f"[detail]{_diagram_pan_filter(pan_end)}[zoom]",
         ))
         diagram_source = (
             f"[panorama][zoom]overlay=enable='gte(t,{DIAGRAM_CONTEXT_SECONDS:.3f})"
@@ -736,7 +736,10 @@ def build_video_filter_complex(
     canvas = f"pad=1080:1920:0:{DIAGRAM_Y}:color={DIAGRAM_BACKGROUND}"
     composed = f"{diagram_source}{canvas}"
     if split_webcam:
-        graph.append(f"{composed}[base]")
+        graph.append(
+            f"{composed},drawbox=x=0:y=0:w=1080:h={DIAGRAM_Y}:color=0x0F141B:t=fill,"
+            f"drawbox=x=0:y=0:w=1080:h={DIAGRAM_Y}:color=0x26323D:t=1[base]"
+        )
         border_x = (1080 - WEBCAM_WIDTH) // 2
         composed = (
             f"[base][webcam]overlay={border_x}:{WEBCAM_Y}:format=yuv444,"
