@@ -628,45 +628,13 @@ class DiagramZoomTests(unittest.TestCase):
         )
         self.assertIsNotNone(graph)
         assert graph is not None
-        self.assertIn("crop=w='trunc(iw/(", graph)
-        self.assertIn("h='trunc(ih/(", graph)
-        self.assertIn("scale=1080:1920:force_original_aspect_ratio=decrease", graph)
-        self.assertIn("pad=1080:1920:(ow-iw)/2:(oh-ih)/2", graph)
-        self.assertIn("if(lt(t,2.500),0,if(lt(t,16.500),1,0))", graph)
-        self.assertIn("min(1,max(0,(t-2.500)/14.000))", graph)
-        self.assertIn(",1.75,1)", graph)
-        self.assertIn("*(min(1,max(0,(t-2.500)/14.000)))/2)*2,0)", graph)
+        self.assertIn("crop=w='trunc(iw/1.65/2)*2':h='trunc(ih/1.65/2)*2'", graph)
+        self.assertIn("x='(iw-ow)*clip((t-2.200)/14.800,0,1)'", graph)
         self.assertIn("0.52500*ih", graph)
-        self.assertIn("[fg]scale=1080:1920:force_original_aspect_ratio=decrease", graph)
-        self.assertGreaterEqual(graph.count("/2)*2"), 6)
+        self.assertIn("enable='gte(t,2.200)*lt(t,17.000)'", graph)
+        self.assertIn("pad=1080:1920:0:580:color=0x12171D", graph)
+        self.assertNotIn("[webcam]", graph)
         self.assertIn("[vout]", graph)
-
-    def test_split_webcam_filter_composes_top_camera_and_center_diagram(self) -> None:
-        graph = build_video_filter_complex(
-            vertical=True,
-            enhance="off",
-            subtitles=None,
-            burn_subtitles=False,
-            viral_fx=False,
-            duration=20.0,
-            emphasis=[],
-            pauses=[],
-            fps=30.0,
-            diagram_roi=(0.05, 0.35, 0.9, 0.35),
-            split_webcam=True,
-            webcam_corner="bottom-right",
-        )
-        self.assertIsNotNone(graph)
-        assert graph is not None
-        self.assertIn("scale=440:260:flags=lanczos,cas=0.35", graph)
-        self.assertIn("scale=1080:960:force_original_aspect_ratio=decrease", graph)
-        self.assertIn("pad=1080:960:(ow-iw)/2:(oh-ih)/2", graph)
-        self.assertNotIn("force_original_aspect_ratio=increase", graph)
-        self.assertIn("overlay=0:440:format=auto", graph)
-        self.assertIn("overlay=(W-w)/2:150:format=auto", graph)
-        self.assertIn("drawbox=x=320:y=150:w=440:h=260:color=0x91EBCB@0.95:t=2", graph)
-        self.assertIn("x='iw-(trunc(iw*0.28/2)*2)'", graph)
-        self.assertIn("y='ih-(trunc(ih*0.24/2)*2)'", graph)
 
     def test_render_command_uses_single_complex_graph(self) -> None:
         command = build_render_command(

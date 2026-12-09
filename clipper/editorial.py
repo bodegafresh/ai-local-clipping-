@@ -90,20 +90,17 @@ class EditorialCopy:
         title = shorten(first, width=70, placeholder="…") or "Mira este fragmento"
         hook = sanitize_social_copy(title, style=style, is_hook=True) or "Mira este fragmento"
         topic = hook.rstrip(".!?")
-        cta = f"Cuéntame en comentarios qué destacarías de «{topic}»."
+        cta = f"Cuéntame en los comentarios: ¿qué destacarías de «{topic}»? 👇"
         return cls(title, shorten(cleaned, width=280, placeholder="…"), hook, cta, [], "")
 
-    def apply(self, clip: ClipCandidate, style: str) -> ClipCandidate:
-        cta = self.cta
-        if "comenta" not in cta.casefold() and "cuéntame" not in cta.casefold():
-            cta = f"Cuéntame en comentarios: {cta}"
+    def apply(self, clip: ClipCandidate, style: str, *, source: str = "") -> ClipCandidate:
         return sanitize_candidate(replace(
             clip, title=self.title, titulo_corto=self.title, description=self.description,
             hook_visual_pantalla=self.hook, gancho_3s=self.hook,
-            descripcion_redes="\n".join(filter(None, (self.title, self.description, cta))),
+            descripcion_redes="\n".join(filter(None, (self.title, self.description, self.cta))),
             hashtags=self.hashtags, tags=[tag for tag in clip.tags if _uses_latin_script(tag)],
             razonamiento_editorial=self.evidence,
-        ), style)
+        ), style, source=source)
 
 
 def apply_editorial(
@@ -126,8 +123,8 @@ def apply_editorial(
     for index, clip in enumerate(candidates, 1):
         source = transcript.text_for_range(clip.start, clip.end)
         # The source may contain acoustic markers injected by the pipeline.
-        source = re.sub(r"\[(?:PAUSA [0-9.]+s|ÉNFASIS ALTO|REACCIÓN/RISAS)\]", "", source).strip()[:3400]
-        key = {"version": 1, "model": identity, "style": style, "extract": fingerprint(source),
+        excerpt = re.sub(r"\[(?:PAUSA [0-9.]+s|ÉNFASIS ALTO|REACCIÓN/RISAS)\]", "", source).strip()[:3400]
+        key = {"version": 1, "model": identity, "style": style, "extract": fingerprint(excerpt),
                "range": (clip.start, clip.end)}
         copy = None
         saved = cache.get("editorial", key) if identity is not None else None
@@ -137,17 +134,17 @@ def apply_editorial(
                 print(f"Checkpoint editorial reutilizado para clip_{index:02d}")
             except (TypeError, ValueError):
                 warnings.append(f"Se descartó el checkpoint editorial incompatible de clip_{index:02d}.")
-        if copy is None and enabled and source:
+        if copy is None and enabled and excerpt:
             if budget.available():
                 try:
                     with inference_scope("clip", index):
                         if client.telemetry is not None:
                             print(f"Ollama editorial: clip {index}/{len(candidates)}")
                         raw = client.generate(
-                            json.dumps({"style": style, "extract": source}, ensure_ascii=False),
+                            json.dumps({"style": style, "extract": excerpt}, ensure_ascii=False),
                             role="editorial", system=EDITORIAL_SYSTEM, response_format=EDITORIAL_FORMAT, budget=budget,
                         )
-                    copy = EditorialCopy.from_response(raw, source, style)
+                    copy = EditorialCopy.from_response(raw, excerpt, style)
                     if identity is not None:
                         cache.put("editorial", key, asdict(copy))
                 except (InferenceError, ValueError) as exc:
@@ -160,5 +157,6 @@ def apply_editorial(
                 enabled = False
         if copy is None and client.telemetry is not None:
             client.telemetry.event("fallback", "editorial", reason="editorial", unit=("clip", str(index)))
-        edited.append((copy or EditorialCopy.fallback(source, style)).apply(clip, style))
+        copy = copy or EditorialCopy.fallback(excerpt, style)
+        edited.append(copy.apply(clip, style, source=source))
     return edited

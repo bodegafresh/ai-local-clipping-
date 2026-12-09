@@ -30,7 +30,7 @@ class EditorialTests(unittest.TestCase):
             "title": "Organiza tus gastos",
             "description": "Te muestro cómo reviso mis suscripciones https://example.com",
             "hook": "Organiza tus gastos sin perder tiempo",
-            "cta": "Cuéntame cuál suscripción revisarías hoy",
+            "cta": "¿Cuál suscripción revisarías hoy?",
             "hashtags": ["gastos", "suscripciones", "gastos"],
             "evidence": "cómo organizo mis gastos",
         }
