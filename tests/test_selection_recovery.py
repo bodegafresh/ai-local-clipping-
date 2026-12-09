@@ -89,6 +89,11 @@ class SelectionRecoveryTests(unittest.TestCase):
             min_words=min_words, clock=self.clock, sleeper=self.clock.sleep,
         )
 
+    def test_no_invalid_clip_published_when_quality_threshold_rejects_everything(self):
+        result = self.run_selection(transcript_at(0), [reply(proposal(0, 18))], min_words=1000)
+        self.assertEqual(result.candidates, [])
+        self.assertTrue(any("candidatos válidos" in warning for warning in result.warnings))
+
     def test_classification_contract(self):
         for status in (408, 429, 500, 503):
             self.assertIs(recovery_action(http(status)), RecoveryAction.RETRY)
