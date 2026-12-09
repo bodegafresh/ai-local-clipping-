@@ -140,6 +140,16 @@ CLIPS_OLLAMA_SELECTOR_NUM_PREDICT=2048 CLIPS_OLLAMA_VISION_TIMEOUT=75 \
 
 Una respuesta válida requiere `done: true`, `done_reason: "stop"` y JSON conforme al contrato local. Las respuestas truncadas, incompletas o fuera de presupuesto producen un error explícito. Si el servidor rechaza específicamente el formato JSON Schema, se vuelve a intentar una vez en modo JSON con el mismo plazo y validación local. La consola presenta por petición el rol, el modelo, el tiempo, los tokens y la velocidad cuando Ollama incluye esas métricas.
 
+## Recuperación de selección
+
+Selección y ranking comparten un presupuesto de 360 s (`--selection-budget`), incluidas las sondas del modelo, los intentos y las pausas de reintento. El saldo se reparte entre los bloques pendientes. `--selection-requests-per-block` limita el número de peticiones HTTP por bloque original, incluidas sus subdivisiones y el cambio de formato. El valor inicial es 3. `--vision-budget` y `--subtitles-budget` controlan etapas independientes con valores de 120 s y 90 s.
+
+Un timeout, un HTTP transitorio o una respuesta inválida puede activar un reintento con pausa acotada. Si hay margen, una respuesta truncada o una entrada fuera de contexto puede dividir el bloque en tramos más cortos. Se conservan las marcas absolutas de la fuente y los candidatos de bloques ya completados. Si falla el ranking, se ordenan y deduplican localmente. Cuando faltan clips, la selección heurística y el texto determinista pueden completar los que superen el filtro de calidad.
+
+`advertencias` en `clips.json` identifica las causas, los bloques afectados y cualquier `RESULTADO_DEGRADADO`. Una configuración permanente inválida o la ausencia de clips utilizables termina con código 1. Cancelar con Ctrl+C termina con código 130. La recuperación de B02 conserva los resultados durante la ejecución. La reanudación entre procesos requiere checkpoints.
+
+Si la respuesta visual excede el contexto o se trunca, el CLI reintenta con menos fotogramas. Si el formato reducido también falla por tamaño, los clips restantes pasan al encuadre local. En instalaciones de OpenCV sin el clasificador Haar, el modo automático puede usar encuadre completo y mantener la detección local de diagramas.
+
 ## Formato de `clips.json`
 
 ```json

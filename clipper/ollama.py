@@ -17,6 +17,7 @@ from .inference import (
     InferenceProfile,
     ModelCapabilities,
     OllamaTransport,
+    RequestBudget,
     estimated_input_tokens,
     resolve_profiles,
     strict_json,
@@ -28,8 +29,6 @@ from .schema import (
     ClipSettings,
     ClipError,
     Transcript,
-    dedupe_candidates,
-    normalize_selection,
 )
 
 RESPONSE_FORMAT: dict[str, Any] = {
@@ -74,6 +73,26 @@ RESPONSE_FORMAT: dict[str, Any] = {
         },
     },
     "required": ["resumen", "clips"],
+}
+
+_COMPACT_OPTIONAL_FIELDS = {"titulo_corto", "hook_visual_pantalla", "descripcion_redes", "hashtags"}
+_clip_schema = RESPONSE_FORMAT["properties"]["clips"]["items"]
+COMPACT_SELECTION_FORMAT = {
+    **RESPONSE_FORMAT,
+    "properties": {
+        **RESPONSE_FORMAT["properties"],
+        "clips": {
+            "type": "array",
+            "items": {
+                **_clip_schema,
+                "properties": {
+                    field: spec for field, spec in _clip_schema["properties"].items()
+                    if field in _clip_schema["required"] or field in _COMPACT_OPTIONAL_FIELDS
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
 }
 
 SOCIAL_RULES = (
@@ -212,11 +231,23 @@ class OllamaClient:
         self._capabilities: dict[tuple[str, str | None], ModelCapabilities] = {}
         self._json_only: set[tuple[tuple[str, str | None], str]] = set()
 
-    def list_models(self, *, deadline: float | None = None) -> list[str]:
+    def _request(
+        self, endpoint: str, payload: dict[str, Any] | None, deadline: float, limit: int,
+        budget: RequestBudget | None,
+    ) -> dict[str, Any]:
+        if budget is not None:
+            deadline = min(deadline, budget.deadline)
+            budget.consume(deadline)
+        return self.transport.request(endpoint, payload, deadline, limit)
+
+    def list_models(
+        self, *, deadline: float | None = None, budget: RequestBudget | None = None,
+    ) -> list[str]:
         if self._models is None:
-            data = self.transport.request(
-                "/api/tags", None, deadline if deadline is not None else monotonic() + 10, METADATA_BYTES
-            )
+            cutoff = deadline if deadline is not None else monotonic() + 10
+            if budget is not None:
+                cutoff = min(cutoff, budget.deadline)
+            data = self._request("/api/tags", None, cutoff, METADATA_BYTES, budget)
             models = data.get("models")
             if not isinstance(models, list):
                 raise InferenceError(InferenceErrorKind.INVALID_SCHEMA, "Lista de modelos Ollama inválida")
@@ -227,8 +258,10 @@ class OllamaClient:
             }
         return list(self._models)
 
-    def installed_name(self, model: str, deadline: float) -> str | None:
-        names = self.list_models(deadline=deadline)
+    def installed_name(
+        self, model: str, deadline: float, budget: RequestBudget | None = None,
+    ) -> str | None:
+        names = self.list_models(deadline=deadline, budget=budget)
         if model in names:
             return model
         latest = f"{model}:latest"
@@ -241,26 +274,31 @@ class OllamaClient:
             return known, models[known]
         return model, None
 
-    def model_capabilities(self, model: str, deadline: float) -> ModelCapabilities:
+    def model_capabilities(
+        self, model: str, deadline: float, budget: RequestBudget | None = None,
+    ) -> ModelCapabilities:
         key = self._model_key(model)
         if key not in self._capabilities:
-            data = self.transport.request("/api/show", {"model": key[0]}, deadline, METADATA_BYTES)
+            data = self._request("/api/show", {"model": key[0]}, deadline, METADATA_BYTES, budget)
             capabilities = ModelCapabilities.from_show(data)
             if capabilities.capabilities is None:
                 self.warnings.append(f"Ollama: capacidades no informadas para '{key[0]}'.")
             self._capabilities[key] = capabilities
         return self._capabilities[key]
 
-    def check_model(self) -> None:
-        deadline = monotonic() + min(self.timeout, 10)
-        if self.installed_name(self.model, deadline) is None:
+    def check_model(self, *, budget: RequestBudget | None = None) -> None:
+        clock = budget.clock if budget is not None else monotonic
+        deadline = clock() + min(self.timeout, 10)
+        if budget is not None:
+            deadline = min(deadline, budget.deadline)
+        if self.installed_name(self.model, deadline, budget) is None:
             available = ", ".join(sorted(self.list_models())) or "ninguno"
             raise InferenceError(
                 InferenceErrorKind.CAPABILITY,
                 f"El modelo '{self.model}' no está en Ollama. Modelos disponibles: {available}. "
                 f"Descárgalo con: ollama pull {self.model}",
             )
-        self._effective_profile(self.model, "selector", deadline)
+        self._effective_profile(self.model, "selector", deadline, budget=budget)
 
     def generate(
         self,
@@ -270,21 +308,29 @@ class OllamaClient:
         response_format: dict[str, Any] | None = None,
         system: str | None = None,
         role: str = "selector",
+        budget: RequestBudget | None = None,
+        attempt_timeout: float | None = None,
     ) -> dict[str, Any]:
         return self._generate(
             "/api/generate", self.text_models.get(role, self.model), prompt,
             RESPONSE_FORMAT if response_format is None else response_format,
             role, system=system or SYSTEM_PROMPT, temperature=temperature,
+            budget=budget, attempt_timeout=attempt_timeout,
         )
 
-    def chat_with_images(self, model: str, prompt: str, images: list[str]) -> dict[str, Any]:
-        return self._generate("/api/chat", model, prompt, VISION_RESPONSE_FORMAT, "vision", images=images)
+    def chat_with_images(
+        self, model: str, prompt: str, images: list[str], *, budget: RequestBudget | None = None,
+    ) -> dict[str, Any]:
+        return self._generate(
+            "/api/chat", model, prompt, VISION_RESPONSE_FORMAT, "vision", images=images, budget=budget
+        )
 
     def _effective_profile(
-        self, model: str, role: str, deadline: float, temperature: float | None = None
+        self, model: str, role: str, deadline: float, temperature: float | None = None,
+        *, budget: RequestBudget | None = None,
     ) -> tuple[InferenceProfile, bool | None]:
         profile = self.profiles[role]
-        capabilities = self.model_capabilities(model, deadline)
+        capabilities = self.model_capabilities(model, deadline, budget)
         if capabilities.supports("completion") is False:
             raise InferenceError(InferenceErrorKind.CAPABILITY, f"El modelo '{model}' no admite generación de texto")
         if role == "vision" and capabilities.supports("vision") is not True:
@@ -325,9 +371,17 @@ class OllamaClient:
         system: str = "",
         images: list[str] | None = None,
         temperature: float | None = None,
+        budget: RequestBudget | None = None,
+        attempt_timeout: float | None = None,
     ) -> dict[str, Any]:
-        deadline = monotonic() + self.profiles[role].timeout
-        profile, thinking = self._effective_profile(model, role, deadline, temperature)
+        clock = budget.clock if budget is not None else monotonic
+        timeout = self.profiles[role].timeout
+        if attempt_timeout is not None:
+            timeout = min(timeout, attempt_timeout)
+        deadline = clock() + timeout
+        if budget is not None:
+            deadline = min(deadline, budget.deadline)
+        profile, thinking = self._effective_profile(model, role, deadline, temperature, budget=budget)
         model_key = self._model_key(model)
         format_key = (model_key, endpoint)
         schema_text = json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
@@ -361,7 +415,7 @@ class OllamaClient:
                 payload["think"] = thinking
             try:
                 return self._request_generation(
-                    endpoint, payload, schema, profile, deadline, model_key, role, response_format, thinking
+                    endpoint, payload, schema, profile, deadline, model_key, role, response_format, thinking, budget
                 )
             except InferenceError as exc:
                 if response_format != "schema" or exc.kind != InferenceErrorKind.SCHEMA_UNSUPPORTED:
@@ -383,16 +437,18 @@ class OllamaClient:
         role: str,
         response_format: str,
         thinking: bool | None,
+        budget: RequestBudget | None,
     ) -> dict[str, Any]:
-        started = monotonic()
+        clock = budget.clock if budget is not None else monotonic
+        started = clock()
         envelope: dict[str, Any] = {}
         status, http_status = "ok", None
         try:
             # Generate can include a context token array alongside the response.
             limit = min(MAX_RESPONSE_BYTES, 8192 + profile.num_ctx * 12 + profile.num_predict * 96)
-            envelope = self.transport.request(endpoint, payload, deadline, limit)
+            envelope = self._request(endpoint, payload, deadline, limit, budget)
             result = _completed_json(envelope, endpoint, profile, schema)
-            if monotonic() >= deadline:
+            if clock() >= deadline:
                 raise InferenceError(InferenceErrorKind.TIMEOUT, "Ollama excedió el tiempo máximo de la petición")
             return result
         except InferenceError as exc:
@@ -405,7 +461,7 @@ class OllamaClient:
             metric = InferenceMetrics.build(
                 envelope=envelope, role=role, endpoint=endpoint, model=model_key[0], model_digest=model_key[1],
                 response_format=response_format, profile=profile, thinking=thinking,
-                elapsed_seconds=monotonic() - started, status=status, http_status=http_status,
+                elapsed_seconds=clock() - started, status=status, http_status=http_status,
             )
             self.metrics.append(metric)
             if self.on_metrics is not None:
@@ -475,6 +531,7 @@ def polish_clip_subtitles(
     end: float,
     *,
     warnings: list[str] | None = None,
+    budget: RequestBudget | None = None,
 ) -> Transcript:
     selected: list[Any] = []
     originals: list[str] = []
@@ -507,6 +564,7 @@ def polish_clip_subtitles(
             response_format=SUBTITLE_CORRECTION_FORMAT,
             system=SUBTITLE_CORRECTION_SYSTEM_PROMPT,
             role="subtitles",
+            budget=budget,
         )
         corrected = raw.get("lineas", raw.get("lines"))
         if not isinstance(corrected, list) or len(corrected) != len(originals):
@@ -518,7 +576,9 @@ def polish_clip_subtitles(
         if warnings is not None:
             warnings.append(f"Se conservaron los subtítulos originales: {exc}")
         return transcript
-    except Exception:
+    except RuntimeError:
+        if warnings is not None:
+            warnings.append("Se conservaron los subtítulos originales tras un fallo del corrector.")
         return transcript
 
     replacements = {id(segment): cleaned[index] for index, segment in enumerate(selected)}
@@ -544,59 +604,34 @@ def analyze_transcript(
     style: str = "auto",
     warnings: list[str] | None = None,
 ) -> tuple[dict[str, Any], list[ClipCandidate]]:
-    chunks = chunk_transcript(transcript, chunk_chars)
-    if len(chunks) == 1:
-        prompt = selection_prompt(chunks[0], settings, style=style)
-        summary, candidates = normalize_selection(client.generate(prompt), transcript, settings, style=style)
-        summary["estilo_aplicado"] = _resolve_style(summary, style)
-        return summary, candidates
+    from .selection import select_clips
 
-    settings_per_chunk = ClipSettings(
-        clip_count=max(settings.clip_count * 2, 8),
-        min_duration=settings.min_duration,
-        max_duration=settings.max_duration,
-    )
-    summaries: list[dict[str, Any]] = []
-    all_candidates: list[ClipCandidate] = []
-    for number, chunk in enumerate(chunks, start=1):
-        raw = client.generate(selection_prompt(chunk, settings_per_chunk, style=style))
-        summary, candidates = normalize_selection(raw, chunk, settings_per_chunk, style=style)
-        if summary["general"]:
-            summaries.append(summary)
-        all_candidates.extend(candidates)
-    if not all_candidates:
-        raise ClipError("Ollama no devolvió clips válidos en ningún fragmento")
-    try:
-        raw = client.generate(ranking_prompt(all_candidates, settings, transcript.language), role="ranking")
-    except InferenceError as exc:
-        if exc.kind != InferenceErrorKind.INPUT_BUDGET:
-            raise
-        if warnings is not None:
-            warnings.append(f"Ranking Ollama fuera de presupuesto: {exc}. Se aplicó ranking determinista.")
-        raw = {}
-    summary, candidates = normalize_selection(raw, transcript, settings, style=style)
-    summary["estilo_aplicado"] = _resolve_style(summary, style)
-    if not candidates:
-        candidates = dedupe_candidates(all_candidates, settings.clip_count)
-    if not summary["general"] and summaries:
-        applied_style = summary["estilo_aplicado"]
-        summary = dict(summaries[0])
-        summary["estilo_aplicado"] = applied_style
-        summary["temas"] = list(dict.fromkeys(tema for item in summaries for tema in item["temas"]))[:10]
-    return summary, candidates
+    result = select_clips(client, transcript, settings, chunk_chars=chunk_chars, style=style)
+    if warnings is not None:
+        warnings.extend(result.warnings)
+    return result.summary, result.candidates
 
 
-def selection_prompt(transcript: Transcript, settings: ClipSettings, *, style: str = "auto") -> str:
+def selection_prompt(
+    transcript: Transcript, settings: ClipSettings, *, style: str = "auto", compact: bool = False,
+) -> str:
     gaming_note = (
         "Para gaming: cada clip debe contener Tensión, Clímax y Reacción completos; prioriza sonido de acción "
         "y exclamaciones sobre cantidad de palabras.\n"
         if style == "gaming"
         else ""
     )
+    extra_fields = "" if compact else "rank, score_total (1-100), subestilo, gancho_3s, razonamiento_editorial y evidencia_acustica_visual. "
+    bounds = (
+        f" Intervalo de este bloque: {transcript.segments[0].start:.3f} a "
+        f"{transcript.segments[-1].end:.3f} segundos absolutos."
+        if transcript.segments else ""
+    )
     return (
         f"Selecciona hasta {settings.clip_count} clips de la siguiente transcripción.\n"
         f"PERFIL EDITORIAL ({style}): {style_prompt(style)}\n"
-        f"Duración total: {transcript.total_duration():.1f} segundos. Idioma: {transcript.language or 'detectar'}.\n"
+        f"Duración total: {transcript.total_duration():.1f} segundos. Idioma: {transcript.language or 'detectar'}."
+        f"{bounds}\n"
         f"Cada clip debe durar entre {settings.min_duration:.0f} y {settings.max_duration:.0f} segundos.\n"
         f"{gaming_note}{SOCIAL_RULES}\n"
         "Elige momentos con gancho, tensión, humor, revelación, consejo práctico o cierre memorable. "
@@ -605,8 +640,7 @@ def selection_prompt(transcript: Transcript, settings: ClipSettings, *, style: s
         "Devuelve 'estilo_aplicado' y 'clips' con: inicio y fin en segundos decimales dentro de la duración total, "
         "titulo (máximo 70 caracteres, gancho), descripcion (1-2 frases lista para publicar), "
         "tags (5-8 palabras clave sin #), razon (por qué puede viralizarse), score (0 a 1), "
-        "rank, score_total (1-100), subestilo, gancho_3s, razonamiento_editorial, "
-        "evidencia_acustica_visual, hook_visual_pantalla (4-5 palabras), titulo_corto, "
+        f"{extra_fields}hook_visual_pantalla (4-5 palabras), titulo_corto, "
         "descripcion_redes (gancho, solución y CTA específico) y hashtags (4-5 sin #).\n"
         "Usa las etiquetas [PAUSA x.xs], [ÉNFASIS ALTO] y [REACCIÓN/RISAS] como evidencia.\n\n"
         "TRANSCRIPCIÓN CON MARCAS DE TIEMPO [inicio-fin]:\n"

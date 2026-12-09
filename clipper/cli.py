@@ -7,12 +7,12 @@ from concurrent.futures import ThreadPoolExecutor
 import sys
 import tempfile
 from pathlib import Path
-from time import perf_counter
+from time import monotonic, perf_counter
 from typing import Any
 
 from .audio_enrich import enrich_transcript_with_audio
 from .framing import find_speaker_crop
-from .inference import PROFILE_FIELDS, InferenceMetrics
+from .inference import PROFILE_FIELDS, InferenceMetrics, RequestBudget
 from .media import (
     detect_noise_floor,
     download_video,
@@ -30,7 +30,8 @@ from .media import (
     write_ass,
     write_srt,
 )
-from .ollama import OllamaClient, analyze_transcript, polish_clip_subtitles
+from .ollama import OllamaClient, polish_clip_subtitles
+from .selection import RecoveryPolicy, select_clips, validate_seconds
 from .schema import (
     ClipError,
     ClipSettings,
@@ -38,7 +39,6 @@ from .schema import (
     build_output,
     clip_metadata,
     detect_gaming_style,
-    heuristic_candidates,
     filter_low_quality_candidates,
     sanitize_candidate,
     normalize_source_url,
@@ -58,7 +58,10 @@ class StageTimer:
         return perf_counter()
 
     def mark(self, label: str, started: float) -> float:
-        elapsed = round(perf_counter() - started, 3)
+        return self.record(label, perf_counter() - started)
+
+    def record(self, label: str, elapsed: float) -> float:
+        elapsed = round(elapsed, 3)
         self.times[label] = elapsed
         print(f"Tiempo {label}: {elapsed:.2f}s")
         return elapsed
@@ -114,6 +117,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--ollama-thinking", choices=("auto", "require-off", "model-default"),
         help="Desactivar thinking cuando se admite, exigirlo desactivado o conservar el default del modelo",
     )
+    recovery = parser.add_argument_group("Presupuestos acumulados por etapa")
+    recovery.add_argument("--selection-budget", type=float, default=360, help="Segundos para selección y ranking")
+    recovery.add_argument("--selection-requests-per-block", type=int, default=3, help="Cupo HTTP por bloque y sus hijos")
+    recovery.add_argument("--vision-budget", type=float, default=120, help="Segundos para verificación visual")
+    recovery.add_argument("--subtitles-budget", type=float, default=90, help="Segundos para corrección de subtítulos")
     parser.add_argument("--chunk-chars", type=int, default=12000, help="Tamaño de cada bloque para transcripciones largas")
     parser.add_argument(
         "--style",
@@ -240,9 +248,9 @@ def _render_one_clip(
             if args.framing == "auto" and confidence < 0.25:
                 crop = None
                 framing_mode = "fit"
-        elif args.framing == "face":
+        else:
             framing_mode = "fit"
-            local_warnings.append(f"No se detectó rostro en clip_{index:02d}; se usó encuadre completo.")
+            local_warnings.append(f"No se detectó rostro en clip_{index:02d}. Se usó encuadre completo.")
     timings["face"] = round(perf_counter() - started, 3)
     if not native_vertical and args.framing == "fit":
         framing_mode = "fit"
@@ -378,6 +386,13 @@ def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = Non
     if args.isolate_vocals and args.no_isolate_vocals:
         raise ClipError("--isolate-vocals y --no-isolate-vocals son incompatibles")
 
+    try:
+        policy = RecoveryPolicy(args.selection_budget, args.selection_requests_per_block)
+        validate_seconds(args.vision_budget)
+        validate_seconds(args.subtitles_budget)
+    except ValueError as exc:
+        raise ClipError(str(exc)) from exc
+
     client = OllamaClient(
         args.ollama_host, args.ollama_model,
         overrides={field: getattr(args, f"ollama_{field}") for field in PROFILE_FIELDS},
@@ -505,48 +520,34 @@ def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = Non
     settings = ClipSettings(args.clips, min_duration, max_duration)
     settings.validate()
 
-    print(f"Analizando con Ollama ({client.model})...")
+    print(f"Analizando con Ollama ({client.model}), presupuesto de selección: {policy.seconds:g}s")
     started = timer.start()
-    client.check_model()
-    timer.mark("ollama_model_check", started)
+    selection = select_clips(
+        client, transcript, settings, chunk_chars=args.chunk_chars, style=effective_style,
+        min_words=args.min_clip_words, policy=policy,
+    )
+    timer.record("ollama_model_check", selection.model_check_seconds)
+    timer.mark("ollama_texto", started + selection.model_check_seconds)
+    warnings.extend(selection.warnings)
+    for warning in selection.warnings:
+        print(warning, file=sys.stderr)
+    summary, candidates = selection.summary, selection.candidates
+    if not candidates:
+        raise ClipError("No se pudieron generar clips con la transcripción disponible")
 
     vision_model: str | None = None
-    if not args.no_vision:
+    vision_budget = RequestBudget(monotonic() + args.vision_budget)
+    if selection.model_ready and not args.no_vision:
         started = timer.start()
         try:
-            vision_model = find_vision_model(client, args.vision_model)
+            vision_model = find_vision_model(client, args.vision_model, budget=vision_budget)
         except ClipError as exc:
             warnings.append(f"No se pudo detectar modelo multimodal: {exc}")
         if vision_model:
             print(f"Verificación visual: {vision_model}")
         elif args.vision:
-            warnings.append("Se pidió --vision pero no hay ningún modelo multimodal instalado en Ollama.")
+            warnings.append("Se pidió --vision pero no se encontró un modelo multimodal compatible en Ollama.")
         timer.mark("vision_model_check", started)
-
-    started = timer.start()
-    previous_warnings = len(warnings)
-    summary, candidates = analyze_transcript(
-        client,
-        transcript,
-        settings,
-        chunk_chars=args.chunk_chars,
-        style=effective_style,
-        warnings=warnings,
-    )
-    timer.mark("ollama_texto", started)
-    for warning in warnings[previous_warnings:]:
-        print(warning, file=sys.stderr)
-    if effective_style == "gaming":
-        summary["estilo_aplicado"] = "gaming"
-
-    if not candidates:
-        warnings.append("Ollama no devolvió clips válidos; se usó selección heurística.")
-        candidates = heuristic_candidates(transcript, settings, style=effective_style)
-        summary["estilo_aplicado"] = effective_style
-        if not summary.get("general"):
-            summary["general"] = "Resumen no disponible: se seleccionaron los fragmentos automáticamente."
-    if not candidates:
-        raise ClipError("No se pudieron generar clips con la transcripción disponible")
 
     started = timer.start()
     candidates = refine_candidates(
@@ -560,6 +561,7 @@ def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = Non
         workdir / "vision",
         peaks=enrichment.peaks,
         warnings=warnings,
+        budget=vision_budget,
     )
     timer.mark("vision_llm", started)
 
@@ -576,16 +578,19 @@ def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = Non
 
     render_dir = Path(args.render_dir).expanduser().resolve() if args.render_dir else None
     render_transcripts = [transcript for _ in candidates]
-    if render_dir and not args.no_polish_subtitles:
+    if render_dir and not args.no_polish_subtitles and not selection.model_ready:
+        warnings.append("RESULTADO_DEGRADADO: se conservaron los subtítulos originales sin Ollama.")
+    if render_dir and not args.no_polish_subtitles and selection.model_ready:
         print("Corrigiendo subtítulos por clip con Ollama...")
         started = timer.start()
+        budget = RequestBudget(monotonic() + args.subtitles_budget)
         for index, clip in enumerate(candidates):
-            try:
-                render_transcripts[index] = polish_clip_subtitles(
-                    client, transcript, clip.start, clip.end, warnings=warnings
-                )
-            except Exception as exc:
-                warnings.append(f"No se pudo pulir clip_{index + 1:02d}: {exc}")
+            if not budget.available():
+                warnings.append("RESULTADO_DEGRADADO: presupuesto de subtítulos agotado. Se conservó el texto original.")
+                break
+            render_transcripts[index] = polish_clip_subtitles(
+                client, transcript, clip.start, clip.end, warnings=warnings, budget=budget
+            )
         timer.mark("subtitle_polish", started)
 
     crops: list[tuple[int, int, int, int] | None] = []

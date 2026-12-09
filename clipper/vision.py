@@ -9,10 +9,10 @@ from typing import Any
 import cv2
 import numpy as np
 
-from .framing import _cascade_path
-from .inference import InferenceError, InferenceErrorKind
+from .framing import load_face_cascade
+from .inference import InferenceError, InferenceErrorKind, RequestBudget
 from .media import run
-from .ollama import OllamaClient, style_prompt
+from .ollama import OllamaClient
 from .schema import ClipCandidate, ClipError, ClipSettings, Transcript, _as_roi
 
 VISION_HINTS = ("qwen3-vl", "qwen2-vl", "minicpm-v", "llava", "vision", "vl")
@@ -40,11 +40,8 @@ def parse_visual_layout(result: dict[str, Any]) -> DiagramLayout:
 
 
 def _detect_webcam_corner(gray: np.ndarray) -> str:
-    cascade_path = _cascade_path()
-    if cascade_path is None:
-        return "none"
-    cascade = cv2.CascadeClassifier(str(cascade_path))
-    if cascade.empty():
+    cascade = load_face_cascade()
+    if cascade is None:
         return "none"
     height, width = gray.shape[:2]
     faces = cascade.detectMultiScale(
@@ -135,22 +132,27 @@ def detect_layout_cv(
     return DiagramLayout(has_diagram, roi, _detect_webcam_corner(gray))
 
 
-def find_vision_model(client: OllamaClient, preferred: str | None = None) -> str | None:
-    deadline = monotonic() + min(client.profiles["vision"].timeout, 10)
+def find_vision_model(
+    client: OllamaClient, preferred: str | None = None, *, budget: RequestBudget | None = None,
+) -> str | None:
+    clock = budget.clock if budget is not None else monotonic
+    deadline = clock() + min(client.profiles["vision"].timeout, 10)
+    if budget is not None:
+        deadline = min(deadline, budget.deadline)
     if preferred:
-        name = client.installed_name(preferred, deadline)
-        if name is not None and client.model_capabilities(name, deadline).supports("vision") is True:
+        name = client.installed_name(preferred, deadline, budget)
+        if name is not None and client.model_capabilities(name, deadline, budget).supports("vision") is True:
             return name
         raise InferenceError(
             InferenceErrorKind.CAPABILITY, f"El modelo visual '{preferred}' no está instalado o no anuncia visión"
         )
-    names = client.list_models(deadline=deadline)
+    names = client.list_models(deadline=deadline, budget=budget)
     shortlist = list(dict.fromkeys(
         [name for hint in VISION_HINTS for name in names if hint in name.lower()] + names
     ))
     for name in shortlist:
         try:
-            if client.model_capabilities(name, deadline).supports("vision") is True:
+            if client.model_capabilities(name, deadline, budget).supports("vision") is True:
                 return name
         except InferenceError as exc:
             if exc.http_status != 404:
@@ -277,6 +279,7 @@ def refine_candidates(
     *,
     peaks: dict[int, float] | None = None,
     warnings: list[str] | None = None,
+    budget: RequestBudget | None = None,
 ) -> list[ClipCandidate]:
     if not model:
         if warnings is not None:
@@ -292,32 +295,54 @@ def refine_candidates(
         if style == "gaming"
         else ""
     )
-    frames_by_clip = extract_keyframes_batch(video, candidates, workdir, peaks=peaks)
+    frames_by_clip = None
+    compact = False
+    size_errors = {InferenceErrorKind.TRUNCATED, InferenceErrorKind.INPUT_BUDGET, InferenceErrorKind.OUTPUT_BUDGET}
+    request_options = {"budget": budget} if budget is not None else {}
     for index, clip in enumerate(candidates[:8], start=1):
+        if budget is not None and not budget.available():
+            if warnings is not None:
+                warnings.append("RESULTADO_DEGRADADO: presupuesto visual agotado. Se conservó la selección textual.")
+            break
+        if frames_by_clip is None:
+            frames_by_clip = extract_keyframes_batch(video, candidates, workdir, peaks=peaks)
+            if budget is not None and not budget.available():
+                if warnings is not None:
+                    warnings.append("RESULTADO_DEGRADADO: presupuesto visual agotado durante la extracción de fotogramas.")
+                break
         frames = frames_by_clip.get(index, [])
         images = _encode(frames)
         if not images:
             refined.append(clip)
             continue
+        excerpt = transcript.text_for_range(clip.start, clip.end)[:500]
         prompt = (
-            f"Perfil editorial: {style}. {style_prompt(style)}\n"
+            f"Estilo: {style}. Rango: {clip.start:.1f}–{clip.end:.1f}s. Extracto: {excerpt}\n"
             f"{gaming_note}"
-            f"Texto del candidato ({clip.start:.1f}-{clip.end:.1f}s): "
-            f"{transcript.text_for_range(clip.start, clip.end)}\n"
-            "Evalúa los 4 fotogramas en orden: inicio, pico, desarrollo y cierre. "
-            "Describe coherencia emocional o ironía visual, atractivo para redes y ajusta start_ajustado "
-            "y end_ajustado si la reacción visual ocurre fuera de los límites actuales. "
-            "Indica si contiene un diagrama, diapositiva, código o pantalla con texto en "
-            "'contiene_diagrama_o_texto'. Si es así, devuelve 'region_diagrama' con x_pct, y_pct, w_pct y h_pct "
-            "normalizados entre 0 y 1 alrededor de las cajas o texto importante. "
-            "Indica también 'tiene_webcam_esquina' y 'posicion_webcam' entre bottom-right, bottom-left, "
-            "top-right, top-left o none. Devuelve score_visual de 1 a 100 y una razon breve."
+            "Clasifica los fotogramas adjuntos. Devuelve solo un objeto JSON: "
+            "score_visual (1–100), start_ajustado y end_ajustado (conserva el rango salvo evidencia visual), "
+            "contiene_diagrama_o_texto y, si aplica, region_diagrama con x_pct, y_pct, w_pct, h_pct de 0 a 1. "
+            "Incluye tiene_webcam_esquina y posicion_webcam (bottom-right, bottom-left, top-right, top-left o none). "
+            "Escribe la evidencia en razon con hasta 12 palabras."
         )
         try:
-            result = client.chat_with_images(model, prompt, images)
+            try:
+                selected_images = images[::2][:2] if compact else images
+                result = client.chat_with_images(model, prompt, selected_images, **request_options)
+            except InferenceError as exc:
+                if compact or exc.kind not in size_errors or len(images) < 2:
+                    raise
+                compact = True
+                if warnings is not None:
+                    warnings.append(f"Visión Ollama en clip_{index:02d}: {exc}. Se reintenta con menos fotogramas.")
+                result = client.chat_with_images(model, prompt, images[::2][:2], **request_options)
         except ClipError as exc:
             if warnings is not None:
-                warnings.append(f"Verificación visual falló en clip_{index:02d}: {exc}")
+                warnings.append(f"RESULTADO_DEGRADADO: verificación visual falló en clip_{index:02d}: {exc}")
+            if isinstance(exc, InferenceError) and exc.kind in size_errors:
+                if warnings is not None:
+                    warnings.append("Se omiten las peticiones visuales restantes y se conserva el encuadre local.")
+                break
             refined.append(clip)
             continue
 
