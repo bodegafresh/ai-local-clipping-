@@ -1,9 +1,19 @@
+import shutil
+import subprocess
 import unittest
+from unittest.mock import Mock, patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from clipper.schema import (ClipCandidate, Transcript, Segment, ClipSettings, sanitize_social_copy,
     sanitize_candidate, filter_low_quality_candidates, clip_metadata, build_output, write_clip_text)
-from clipper.cli import build_parser
+import cv2
+import numpy as np
+
+from clipper.cli import _render_one_clip, build_parser
+from clipper.editorial import EditorialCopy
+from clipper.framing import find_speaker_crop
+from clipper.media import build_video_filter_complex, write_ass
+from clipper.vision import DiagramLayout, detect_layout_cv
 
 
 def candidate(start=60, end=80, score=50):
@@ -48,3 +58,165 @@ class SocialPatchTests(unittest.TestCase):
         self.assertEqual(filter_low_quality_candidates([a,b],t,min_words=8),[a,b])
     def test_cli(self):
         self.assertEqual(build_parser().parse_args(['x.mp4','--min-clip-words','12']).min_clip_words,12)
+
+    def test_only_real_questions_close_social_copy(self):
+        bodies = (
+            "Cuéntame en comentarios: Comienza a automatizar... 👇",
+            "Empieza por Rust. ¿qué opinas?",
+            "Cómo harías esto?",
+            "¿?",
+        )
+        for style in ("auto", "educar", "vender", "humor", "noticias", "debate", "gaming"):
+            for closing in bodies:
+                with self.subTest(style=style, closing=closing):
+                    copy = sanitize_social_copy(
+                        f"Automatizo tareas\nTe muestro mi flujo.\n{closing}",
+                        style=style, is_description=True,
+                    )
+                    title, description, question = copy.splitlines()
+                    self.assertEqual(title, "Automatizo tareas")
+                    self.assertEqual(description, "Te muestro mi flujo.")
+                    self.assertRegex(question, r"¿[^¿?]+\?")
+                    self.assertNotEqual(question, closing)
+
+        valid = "¿Qué paso te tomaría más tiempo? Te leo 👇"
+        self.assertEqual(sanitize_social_copy(valid, is_description=True), valid)
+
+    def test_editorial_filters_finance_tags_using_clip_transcript(self):
+        edited = EditorialCopy(
+            "Comparo herramientas", "Te muestro el flujo", "Mira este flujo",
+            "Comienza a usar esta herramienta", ["#finanzaspersonales", "#dinero", "#rust"], "",
+        )
+        for source, expected in (
+            ("Transcribo con Ollama y un modelo local.", {"ialocal", "rust"}),
+            ("Reviso mis Gastos, pagos y tarjetas.", {"finanzaspersonales", "dinero", "rust"}),
+            ("Compruebo el apagado del servicio en Rust.", {"programacion", "rust"}),
+        ):
+            with self.subTest(source=source):
+                clip = edited.apply(candidate(), "educar", source=source)
+                self.assertIn(len(clip.hashtags), (4, 5))
+                self.assertTrue(expected.issubset(clip.hashtags))
+                self.assertEqual("finanzaspersonales" in clip.hashtags, "finanzaspersonales" in expected)
+                self.assertEqual("dinero" in clip.hashtags, "dinero" in expected)
+                self.assertRegex(clip.descripcion_redes.splitlines()[-1], r"¿[^¿?]+\?")
+                self.assertNotIn("Comienza", clip.descripcion_redes)
+
+
+class PresentationFramingTests(unittest.TestCase):
+    ROI = (0.04, 0.14, 0.92, 0.68)
+
+    def graph(self, duration=8, subtitles=None):
+        return build_video_filter_complex(
+            vertical=True, enhance="off", subtitles=subtitles, burn_subtitles=bool(subtitles),
+            viral_fx=bool(subtitles), duration=duration, emphasis=[], pauses=[], fps=10,
+            diagram_roi=self.ROI, split_webcam=True, webcam_corner="bottom-right",
+        )
+
+    def test_split_screen_geometry_and_short_clip(self):
+        graph = self.graph()
+        self.assertIn("scale=760:420:force_original_aspect_ratio=increase:flags=lanczos", graph)
+        self.assertIn("crop=760:420,cas=0.35", graph)
+        self.assertIn("overlay=160:135:", graph)
+        self.assertIn("drawbox=x=160:y=135:w=760:h=420:color=0x91EBCB@0.85:t=2", graph)
+        self.assertIn("x='iw-(trunc(iw*0.30/2)*2)'", graph)
+        self.assertIn("y='ih-(trunc(ih*0.26/2)*2)'", graph)
+        self.assertIn("scale=1080:860:force_original_aspect_ratio=decrease", graph)
+        self.assertIn("pad=1080:1920:0:580:color=0x12171D", graph)
+        self.assertIn("iw/1.65", graph)
+        self.assertIn("enable='gte(t,2.200)*lt(t,5.000)'", graph)
+        self.assertNotIn("[zoom]", self.graph(duration=5.2))
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg no está instalado")
+    def test_ffmpeg_shows_full_slide_then_pans_right_then_restores_it(self):
+        source = (
+            "color=red:s=960x540:r=10:d=8,"
+            "drawbox=x=320:y=0:w=320:h=540:color=green:t=fill,"
+            "drawbox=x=640:y=0:w=320:h=540:color=blue:t=fill,"
+            "drawbox=x=672:y=400:w=288:h=140:color=white:t=fill"
+        )
+        with TemporaryDirectory() as tmp:
+            subtitles = Path(tmp) / "clip.ass"
+            transcript = Transcript([Segment(0, 8, "Prueba de la presentación central")])
+            write_ass(transcript, 0, 8, subtitles, presentation_layout=True, hook="Mira la presentación")
+            graph = self.graph(subtitles=subtitles)
+            graph += ";[vout]select='eq(n,10)+eq(n,22)+eq(n,49)+eq(n,55)'[samples]"
+            output = subprocess.run(
+                ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", source,
+                 "-filter_complex", graph, "-map", "[samples]", "-fps_mode", "passthrough",
+                 "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
+                capture_output=True, check=True, timeout=30,
+            )
+        frames = np.frombuffer(output.stdout, dtype=np.uint8).reshape(4, 1920, 1080, 3)
+        self.assertGreater(frames[0, 900, 420, 1], 100)  # Green in the panorama.
+        self.assertGreater(frames[1, 900, 420, 0], 220)  # Left column at the start of the pan.
+        self.assertGreater(frames[2, 900, 650, 2], 220)  # Right column at the end of the pan.
+        self.assertGreater(frames[3, 900, 420, 1], 100)  # Panorama restored.
+        self.assertTrue(np.all(frames[:, 400, 540] > 240))  # Webcam enlarged.
+        self.assertTrue(np.all(frames[:, 564, 540] > 10))  # Lit canvas between panels.
+        self.assertTrue(np.any(frames[0, 1460:1680, :, 1] > 100))  # Captions are below the slide.
+
+    def classify(self, gray, faces=()):
+        image = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+        cascade = Mock()
+        cascade.detectMultiScale.return_value = faces
+        with TemporaryDirectory() as tmp, patch("clipper.vision.run"), \
+                patch("clipper.vision.cv2.imread", return_value=image), \
+                patch("clipper.vision.load_face_cascade", return_value=cascade):
+            result = detect_layout_cv(Path("slide.mp4"), 0, 20, Path(tmp), 1)
+        return result, cascade
+
+    def test_three_text_columns_without_outline_boxes(self):
+        slide = np.full((540, 960), 24, np.uint8)
+        for x, heading in zip((55, 350, 645), ("Composicion", "Retencion", "Publicacion")):
+            cv2.putText(slide, heading, (x, 150), cv2.FONT_HERSHEY_SIMPLEX, 0.9, 220, 2)
+            for y in range(185, 390, 24):
+                cv2.putText(slide, "Automatizar el proceso", (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.55, 200, 1)
+        detected, _ = self.classify(slide)
+        self.assertEqual(detected, DiagramLayout(True, self.ROI, "none"))
+
+    def test_small_pip_face_and_corner_border_fallback(self):
+        slide = np.full((540, 960), 24, np.uint8)
+        detected, cascade = self.classify(slide, [(772, 420, 45, 45)])
+        self.assertEqual(detected, DiagramLayout(True, self.ROI, "bottom-right"))
+        self.assertEqual(cascade.detectMultiScale.call_args.kwargs["minSize"], (33, 33))
+        self.assertEqual(cascade.detectMultiScale.call_args.kwargs["minNeighbors"], 3)
+        self.assertFalse(self.classify(slide)[0].has_diagram)
+        slide[400:, 672:] = 170
+        self.assertEqual(self.classify(slide)[0].webcam_corner, "bottom-right")
+        self.assertEqual(self.classify(slide[:, ::-1])[0].webcam_corner, "bottom-left")
+
+    def test_corner_face_is_low_confidence_but_central_face_is_not(self):
+        capture = Mock()
+        capture.isOpened.return_value = True
+        capture.get.side_effect = {cv2.CAP_PROP_FRAME_WIDTH: 960, cv2.CAP_PROP_FRAME_HEIGHT: 540}.get
+        capture.read.return_value = True, np.zeros((540, 960, 3), np.uint8)
+        cascade = Mock()
+        with patch("clipper.framing.cv2.VideoCapture", return_value=capture), \
+                patch("clipper.framing.load_face_cascade", return_value=cascade):
+            cascade.detectMultiScale.return_value = [(770, 350, 140, 140)]
+            _, corner = find_speaker_crop(Path("slide.mp4"), 0, 20)
+            cascade.detectMultiScale.return_value = [(400, 220, 140, 140)]
+            _, center = find_speaker_crop(Path("talk.mp4"), 0, 20)
+        self.assertLess(corner, 0.20)
+        self.assertGreater(center, 0.25)
+
+    def test_cli_detects_layout_before_trying_face_crop(self):
+        clip = candidate()
+        transcript = Transcript([Segment(60, 80, "Te muestro los pasos")])
+        args = build_parser().parse_args(["video.mp4", "--diagram-zoom", "off"])
+        with TemporaryDirectory() as tmp, \
+                patch("clipper.cli.detect_layout_cv", return_value=DiagramLayout(True, self.ROI, "bottom-left")), \
+                patch("clipper.cli.find_speaker_crop") as speaker, patch("clipper.cli.render_clip") as render:
+            directory = Path(tmp)
+            _render_one_clip(
+                args, 1, clip, Path("video.mp4"), transcript, directory, directory, "off",
+                "auto", "libx264", None, None, 30, None, "auto", False,
+            )
+            ass = (directory / "clip_01.ass").read_text()
+        speaker.assert_not_called()
+        self.assertIsNone(render.call_args.kwargs["crop"])
+        self.assertTrue(render.call_args.kwargs["split_webcam"])
+        self.assertIsNone(render.call_args.kwargs["diagram_roi"])
+        self.assertEqual(render.call_args.kwargs["webcam_corner"], "bottom-left")
+        self.assertIn(",330,1", ass)
+        self.assertIn(",25,1", ass)

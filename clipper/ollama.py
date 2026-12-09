@@ -100,9 +100,9 @@ COMPACT_SELECTION_FORMAT = {
 
 SOCIAL_RULES = (
     "Copy solo en primera o segunda persona; nunca El creador, La creadora, El autor, El presentador, El speaker, En este video se explica ni Mencioné una cita inventada. "
-    "Usa tres líneas: gancho concreto, solución demostrada y CTA específico para comentarios; nunca ¿Qué piensas?, ¿Qué opinas? ni ¿Te gustó?. "
+    "Usa tres líneas: gancho concreto, solución demostrada y CTA en forma de pregunta abierta y específica (¿...?) para comentarios; nunca ¿Qué piensas?, ¿Qué opinas? ni ¿Te gustó?. "
     "Genera 4–5 hashtags separados, dos generales y dos o tres del tema. No incluyas URLs. "
-    "Prioriza automatización, finanzas, productividad, ahorro de tiempo y errores reales; descarta saludos, pruebas de audio y charla vacía. "
+    "Los hashtags deben corresponder al extracto del clip. Usa finanzas, finanzas personales, dinero o ahorro solo si el extracto habla de gastos, bancos, dinero, tarjetas, presupuestos, finanzas, ahorro, pagos, cobros o Excel. Descarta saludos, pruebas de audio y charla vacía. "
 )
 
 SYSTEM_PROMPT = (

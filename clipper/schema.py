@@ -225,21 +225,38 @@ _THIRD = re.compile(r"(?:el|la)\s+(?:creador[a]?|autor[a]?|presentador[a]?|speak
 _GENERIC = re.compile(r"¿?\s*(?:qué\s+(?:piensas|opinas)|te\s+gustó)\s*\?", re.I)
 _NOISE = re.compile(r"\b(?:h?a{3,}h*|eh{2,}|m{3,}|h{3,}|e{3,}|o{3,})\b", re.I)
 _CTA = {
-    "educar": "¿Qué paso te cuesta más? Cuéntame en los comentarios 👇",
-    "vender": "¿Qué problema necesitas resolver? Cuéntame tu caso 👇",
-    "humor": "¿Te pasó algo parecido? Cuenta tu anécdota 👇",
-    "noticias": "¿Cómo afecta esto a tu trabajo? Cuéntame tu caso 👇",
-    "debate": "¿Qué alternativa usarías y por qué? 👇",
-    "gaming": "¿Qué jugada habrías hecho tú en ese momento? 👇",
-    "auto": "¿Cómo resuelves tú este problema? Cuéntame tu método 👇",
+    "educar": "Cuéntame en los comentarios: ¿qué tarea repetitiva te gustaría automatizar primero? 👇",
+    "vender": "¿Te gustaría implementar algo así en tu negocio o flujo diario? Te leo abajo 👇",
+    "humor": "¿A ti también te ha pasado esto o soy el único? Comenta abajo 👇",
+    "debate": "¿Estás de acuerdo con este enfoque o lo harías distinto? Déjame tu postura 👇",
+    "noticias": "¿Cómo crees que va a impactar esto en nuestro día a día? Te leo 👇",
+    "gaming": "¿Cómo habrías resuelto tú esta jugada? Comenta abajo 👇",
+    "auto": "Cuéntame en los comentarios: ¿cómo lo resolverías tú? 👇",
 }
+_QUESTION = re.compile(r"¿[^¿?]*[^\W\d_][^¿?]*\?")
+_CTA_PREFIX = re.compile(r"^(?:comienza|aprende|descubre|empieza|optimiza|comenta|cuéntame)\b", re.I)
+_AFFIRMATIVE_CTA = re.compile(r"^(?:comienza|aprende|descubre|empieza|optimiza)\b", re.I)
+_FINANCE_TAGS = {"finanzaspersonales", "finanzas", "dinero", "ahorro"}
+_FINANCE_TERMS = re.compile(
+    r"\b(?:gastos?|bancos?|dinero|tarjetas?|presupuestos?|finanzas?|financier[oa]s?|"
+    r"ahorros?|pagos?|cobros?|excel)\b", re.I,
+)
+_THEME_TAGS = (
+    ("ialocal", r"\b(?:ia local|ollama|qwen|llama|modelos? locales?)\b"),
+    ("opensource", r"\b(?:open[ -]?source|código abierto|software libre)\b"),
+    ("automatizacion", r"\bautomatiz\w*"),
+    ("productividad", r"\b(?:productividad|flujo de trabajo|pomodoro)\b"),
+    ("programacion", r"\b(?:programa\w*|código|rust|python|java|ffmpeg)\b"),
+)
 
 
 def _without_links(text: str) -> str:
     return re.sub(r"(?:https?://|www\.)[^\s<>]+", "", text, flags=re.I).strip()
 
 
-def sanitize_social_copy(text: str, *, style: str = "auto", is_hook: bool = False) -> str:
+def sanitize_social_copy(
+    text: str, *, style: str = "auto", is_hook: bool = False, is_description: bool = False,
+) -> str:
     text = _without_links(text)
     text = _THIRD.sub("", text)
     text = re.sub(r"en este video se explica\s*", "", text, flags=re.I)
@@ -252,14 +269,26 @@ def sanitize_social_copy(text: str, *, style: str = "auto", is_hook: bool = Fals
         text = " ".join(re.findall(r"[\w]+(?:[-.+][\w]+)*", text)[:5])
         if len(text.split()) < 2:
             return ""
+    if is_description:
+        lines = [line.strip() for line in re.sub(r"#[\w]+", "", text).splitlines() if line.strip()]
+        closing = lines[-1] if lines else ""
+        if not _QUESTION.search(closing) or _AFFIRMATIVE_CTA.match(closing):
+            if closing and (len(lines) >= 3 or _CTA_PREFIX.match(closing) or "👇" in closing):
+                lines.pop()
+            lines.append(_CTA.get(style, _CTA["auto"]))
+        text = "\n".join(lines)
     return text[:1].upper() + text[1:]
 
 
-def social_tags(tags: list[str], style: str = "auto") -> list[str]:
+def social_tags(tags: list[str], style: str = "auto", *, source: str = "") -> list[str]:
     general = ["tecnologia", "programacion", "productividad", "inteligenciaartificial"]
     if style == "gaming":
         general = ["gaming", "videojuegos"]
     clean = list(dict.fromkeys(t.lower() for raw in tags for t in re.findall(r"[\w]+", raw)))
+    if not _FINANCE_TERMS.search(source) and _FINANCE_TAGS.intersection(clean):
+        thematic = [tag for tag, pattern in _THEME_TAGS if re.search(pattern, source, re.I)]
+        replacement = (thematic or ["productividad"])[0]
+        clean = [replacement, *(tag for tag in clean if tag not in _FINANCE_TAGS and tag != replacement)]
     broad = [t for t in clean if t in general]
     broad = list(dict.fromkeys(broad + general))[:2]
     specific = [t for t in clean if t not in general][:3]
@@ -271,25 +300,22 @@ def social_tags(tags: list[str], style: str = "auto") -> list[str]:
     return broad + specific
 
 
-def sanitize_candidate(clip: ClipCandidate, style: str = "auto") -> ClipCandidate:
+def sanitize_candidate(
+    clip: ClipCandidate, style: str = "auto", *, source: str = "",
+) -> ClipCandidate:
     clip.title = sanitize_social_copy(clip.title, style=style) or "Clip destacado"
     clip.description = sanitize_social_copy(clip.description, style=style)
     clip.titulo_corto = (sanitize_social_copy(clip.titulo_corto, style=style) or clip.title)[:100]
     clip.hook_visual_pantalla = (sanitize_social_copy(clip.hook_visual_pantalla, style=style, is_hook=True)
         or sanitize_social_copy(clip.titulo_corto, style=style, is_hook=True) or "Mira este fragmento")
-    copy = sanitize_social_copy(clip.descripcion_redes or clip.description, style=style)
-    copy = re.sub(r"#[\w]+", "", copy).strip()
-    if not copy:
-        copy = clip.titulo_corto
-    if not any(cue in copy.lower() for cue in ("comenta", "cuéntame", "👇", "comentarios")):
-        copy += "\n" + _CTA.get(style, _CTA["auto"])
-    lines = [line.strip() for line in copy.splitlines() if line.strip()]
-    if len(lines) == 2 and lines[0] != clip.titulo_corto:
+    copy = sanitize_social_copy(clip.descripcion_redes or clip.description, style=style, is_description=True)
+    lines = copy.splitlines()
+    if len(lines) < 3 and lines[0] != clip.titulo_corto:
         lines.insert(0, clip.titulo_corto)
-    elif len(lines) == 2:
+    if len(lines) == 2:
         lines.insert(1, clip.description or "Mira cómo lo abordo en este fragmento.")
     clip.descripcion_redes = "\n".join(lines)
-    clip.hashtags = social_tags(clip.hashtags or clip.tags, style)
+    clip.hashtags = social_tags(clip.hashtags or clip.tags, style, source=source)
     return clip
 
 
@@ -393,7 +419,9 @@ def normalize_selection(
                 webcam_corner=webcam_corner,
             )
         )
-    return summary, dedupe_candidates([sanitize_candidate(c, style) for c in candidates], settings.clip_count)
+    normalized = [sanitize_candidate(c, style, source=transcript.text_for_range(c.start, c.end))
+                  for c in candidates]
+    return summary, dedupe_candidates(normalized, settings.clip_count)
 
 
 def detect_gaming_style(transcript: Transcript, native_vertical: bool) -> bool:
@@ -462,7 +490,9 @@ def heuristic_candidates(
                 score=0.0,
             )
         )
-    return sorted([sanitize_candidate(c, style) for c in chosen], key=lambda clip: clip.start)
+    normalized = [sanitize_candidate(c, style, source=transcript.text_for_range(c.start, c.end))
+                  for c in chosen]
+    return sorted(normalized, key=lambda clip: clip.start)
 
 
 def build_output(
@@ -980,7 +1010,13 @@ def ass_from_transcript(
     hook: str | None = None,
     title: str = "",
     viral_fx: bool = True,
+    presentation_layout: bool = False,
 ) -> str:
+    subtitle_margin = 330 if presentation_layout else (390 if viral_fx else 210)
+    subtitle_size = 52 if presentation_layout else (68 if viral_fx else 64)
+    hook_margin = 25 if presentation_layout else 175
+    hook_size = 42 if presentation_layout else 54
+    hook_outline = 8 if presentation_layout else 18
     if not viral_fx:
         header = f"""[Script Info]
 ScriptType: v4.00+
@@ -991,7 +1027,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,DejaVu Sans,64,&H00FFFFFF,&H000000FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,5,2,2,80,80,210,1
+Style: Default,DejaVu Sans,{subtitle_size},&H00FFFFFF,&H000000FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,5,2,2,80,80,{subtitle_margin},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -1014,8 +1050,8 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,DejaVu Sans,68,&H00FFFFFF,&H00CBEB91,&H000A0A0A,&H80000000,-1,0,0,0,100,100,0,0,1,5,2,2,70,70,390,1
-Style: HookBanner,DejaVu Sans,54,&H00FFFFFF,&H00FFFFFF,&H2810141D,&H60000000,-1,0,0,0,100,100,1,0,3,18,0,8,70,70,175,1
+Style: Default,DejaVu Sans,{subtitle_size},&H00FFFFFF,&H00CBEB91,&H000A0A0A,&H80000000,-1,0,0,0,100,100,0,0,1,5,2,2,70,70,{subtitle_margin},1
+Style: HookBanner,DejaVu Sans,{hook_size},&H00FFFFFF,&H00FFFFFF,&H2810141D,&H60000000,-1,0,0,0,100,100,1,0,3,{hook_outline},0,8,70,70,{hook_margin},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text

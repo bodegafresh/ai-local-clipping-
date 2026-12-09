@@ -279,13 +279,48 @@ def _render_one_clip(
 ) -> tuple[tuple[int, int, int, int] | None, str, list[str], dict[str, float]]:
     local_warnings: list[str] = []
     timings: dict[str, float] = {}
+    vertical = not args.no_vertical
+    presentation_allowed = vertical and not native_vertical
+    srt_path = render_dir / f"clip_{index:02d}.srt"
+    ass_path = render_dir / f"clip_{index:02d}.ass"
+    viral_fx = args.viral_fx == "on"
+    diagram_roi = clip.diagram_roi
+    webcam_corner = clip.webcam_corner or "none"
+    started = perf_counter()
+    if not presentation_allowed:
+        diagram_roi = None
+        webcam_corner = "none"
+    elif (
+        (args.diagram_zoom == "auto" and diagram_roi is None)
+        or (args.split_webcam != "off" and webcam_corner == "none")
+    ):
+        layout = detect_layout_cv(video, clip.start, clip.end, workdir / "diagramas", index)
+        diagram_roi = diagram_roi or (layout.roi if layout.has_diagram else None)
+        if webcam_corner == "none":
+            webcam_corner = layout.webcam_corner
+    timings["layout_cv"] = round(perf_counter() - started, 3)
+    if presentation_allowed and args.diagram_zoom == "on" and diagram_roi is None:
+        diagram_roi = (0.04, 0.14, 0.92, 0.68)
+    if args.diagram_zoom == "off":
+        diagram_roi = None
+    if diagram_roi and args.diagram_zoom == "auto":
+        local_warnings.append(f"Diagrama detectado en clip_{index:02d}; se aplicó Pan & Scan.")
+    split_webcam = presentation_allowed and (
+        args.split_webcam == "on" or (args.split_webcam == "auto" and webcam_corner != "none")
+    )
+    if split_webcam and webcam_corner == "none":
+        webcam_corner = "bottom-right"
+    presentation_layout = bool(diagram_roi or split_webcam)
+
     crop = None
     framing_mode = args.framing
     started = perf_counter()
     if native_vertical and not args.no_vertical:
         crop = None
         framing_mode = "center"
-    elif not args.no_vertical and args.framing in {"auto", "face"}:
+    elif presentation_layout:
+        framing_mode = "fit"
+    elif vertical and args.framing in {"auto", "face"}:
         detection = find_speaker_crop(video, clip.start, clip.end)
         if detection:
             crop, confidence = detection
@@ -296,40 +331,6 @@ def _render_one_clip(
             framing_mode = "fit"
             local_warnings.append(f"No se detectó rostro en clip_{index:02d}. Se usó encuadre completo.")
     timings["face"] = round(perf_counter() - started, 3)
-    if not native_vertical and args.framing == "fit":
-        framing_mode = "fit"
-    if not native_vertical and args.framing == "center":
-        framing_mode = "center"
-        crop = None
-
-    srt_path = render_dir / f"clip_{index:02d}.srt"
-    ass_path = render_dir / f"clip_{index:02d}.ass"
-    viral_fx = args.viral_fx == "on"
-    diagram_roi = clip.diagram_roi
-    webcam_corner = clip.webcam_corner or "none"
-    started = perf_counter()
-    if native_vertical or args.no_vertical:
-        diagram_roi = None
-        webcam_corner = "none"
-    elif args.diagram_zoom != "off" and diagram_roi is None:
-        layout = detect_layout_cv(video, clip.start, clip.end, workdir / "diagramas", index)
-        diagram_roi = layout.roi if layout.has_diagram else None
-        if webcam_corner == "none":
-            webcam_corner = layout.webcam_corner
-    timings["layout_cv"] = round(perf_counter() - started, 3)
-    if not native_vertical and args.diagram_zoom == "on" and diagram_roi is None:
-        diagram_roi = (0.05, 0.30, 0.90, 0.40)
-    if args.diagram_zoom == "off":
-        diagram_roi = None
-    if not native_vertical and diagram_roi and args.diagram_zoom == "auto":
-        local_warnings.append(f"Diagrama detectado en clip_{index:02d}; se aplicó Pan & Scan.")
-    split_webcam = False
-    if not native_vertical and args.split_webcam == "on":
-        split_webcam = True
-    elif not native_vertical and args.split_webcam == "auto" and webcam_corner != "none":
-        split_webcam = True
-    if split_webcam and webcam_corner == "none":
-        webcam_corner = "bottom-right"
 
     emphasis, pauses = viral_highlight_times(transcript, clip.start, clip.end)
     started = perf_counter()
@@ -342,6 +343,7 @@ def _render_one_clip(
         hook=clip.hook_visual_pantalla,
         title=clip.titulo_corto or clip.title,
         viral_fx=viral_fx,
+        presentation_layout=presentation_layout,
     )
     timings["subtitulos"] = round(perf_counter() - started, 3)
     started = perf_counter()
@@ -783,7 +785,7 @@ def _run(
         render_dir.mkdir(parents=True, exist_ok=True)
         started = timer.start("render_total")
         shared = {
-            "version": 1, "video": cache.video_sha, "audio": audio_inputs, "fps": source_fps,
+            "version": 2, "video": cache.video_sha, "audio": audio_inputs, "fps": source_fps,
             "encoder": encoder, "encoder_device": str(encoder_device), "native_vertical": native_vertical,
             "opencv": _package_versions("opencv-python", "opencv-python-headless", "opencv-contrib-python",
                                         "opencv-contrib-python-headless")

@@ -51,15 +51,16 @@ SFX_NAMES = ("whoosh.wav", "pop.wav", "ding.wav", "bass_drop.wav")
 SFX_LEVEL_DB = -14
 PROGRESS_Y = 0
 PROGRESS_HEIGHT = 6
-DIAGRAM_CONTEXT_SECONDS = 2.5
-DIAGRAM_CLOSE_SECONDS = 3.5
-DIAGRAM_ZOOM = 1.75
-WEBCAM_WIDTH = 440
-WEBCAM_HEIGHT = 260
-WEBCAM_Y = 150
-DIAGRAM_Y = 440
-DIAGRAM_HEIGHT = 960
-DIAGRAM_BORDER_COLOR = "0x91EBCB@0.95"
+DIAGRAM_CONTEXT_SECONDS = 2.2
+DIAGRAM_CLOSE_SECONDS = 3.0
+DIAGRAM_ZOOM = 1.65
+WEBCAM_WIDTH = 760
+WEBCAM_HEIGHT = 420
+WEBCAM_Y = 135
+DIAGRAM_Y = 580
+DIAGRAM_HEIGHT = 860
+DIAGRAM_BACKGROUND = "0x12171D"
+DIAGRAM_BORDER_COLOR = "0x91EBCB@0.85"
 
 
 def is_url(value: str) -> bool:
@@ -655,36 +656,28 @@ def _progress_filter(duration: float) -> str:
     )
 
 
-def _diagram_fit(area_height: int) -> str:
+def _diagram_fit() -> str:
     return (
-        f"scale=1080:{area_height}:force_original_aspect_ratio=decrease:flags=lanczos,"
-        f"pad=1080:{area_height}:(ow-iw)/2:(oh-ih)/2:color=0x0B0F12"
+        f"scale=1080:{DIAGRAM_HEIGHT}:force_original_aspect_ratio=decrease:flags=lanczos,"
+        f"pad=1080:{DIAGRAM_HEIGHT}:(ow-iw)/2:(oh-ih)/2:color={DIAGRAM_BACKGROUND},setsar=1"
     )
 
 
-def _diagram_crop(roi: tuple[float, float, float, float], duration: float, area_height: int) -> str:
-    pan_end = max(DIAGRAM_CONTEXT_SECONDS, duration - DIAGRAM_CLOSE_SECONDS)
-    span = max(1.0, duration - 6.0)
-    pan = f"min(1,max(0,(t-{DIAGRAM_CONTEXT_SECONDS:.3f})/{span:.3f}))"
-    active = f"if(lt(t,{DIAGRAM_CONTEXT_SECONDS:.3f}),0,if(lt(t,{pan_end:.3f}),1,0))"
-    zoom = f"if(eq({active},1),{DIAGRAM_ZOOM},1)"
-    crop_width = f"trunc(iw/({zoom})/2)*2"
-    crop_height = f"trunc(ih/({zoom})/2)*2"
-    x = f"if(eq({active},1),trunc((iw-({crop_width}))*({pan})/2)*2,0)"
+def _diagram_pan_filter(roi: tuple[float, float, float, float], pan_end: float) -> str:
+    # FFmpeg evaluates crop dimensions once and the position on each frame.
+    span = pan_end - DIAGRAM_CONTEXT_SECONDS
+    pan = f"clip((t-{DIAGRAM_CONTEXT_SECONDS:.3f})/{span:.3f},0,1)"
     center_y = roi[1] + roi[3] / 2
-    y = (
-        f"if(eq({active},1),min(ih-({crop_height}),"
-        f"max(0,trunc(({center_y:.5f}*ih-({crop_height})/2)/2)*2)),0)"
-    )
     return (
-        f"crop=w='{crop_width}':h='{crop_height}':x='{x}':y='{y}',"
-        f"scale=1080:{area_height}:flags=lanczos,setsar=1"
+        f"crop=w='trunc(iw/{DIAGRAM_ZOOM}/2)*2':h='trunc(ih/{DIAGRAM_ZOOM}/2)*2':"
+        f"x='(iw-ow)*{pan}':y='clip({center_y:.5f}*ih-oh/2,0,ih-oh)',"
+        f"{_diagram_fit()}"
     )
 
 
 def _webcam_crop(corner: str) -> str:
-    width = "trunc(iw*0.28/2)*2"
-    height = "trunc(ih*0.24/2)*2"
+    width = "trunc(iw*0.30/2)*2"
+    height = "trunc(ih*0.26/2)*2"
     if corner == "bottom-left":
         x, y = "0", f"ih-({height})"
     elif corner == "top-right":
@@ -714,49 +707,48 @@ def build_video_filter_complex(
 ) -> str | None:
     if native_vertical or not vertical or (not diagram_roi and not split_webcam):
         return None
-    diagram_area_height = DIAGRAM_HEIGHT if split_webcam else 1920
-    diagram_crop = (
-        f"{_diagram_fit(diagram_area_height)},{_diagram_crop(diagram_roi, duration, diagram_area_height)}"
-        if diagram_roi
-        else _diagram_fit(diagram_area_height)
-    )
-    tail: list[str] = []
-    if viral_fx and not diagram_roi:
-        microzoom = _microzoom_filter(duration, emphasis, pauses, fps)
-        if microzoom:
-            tail.append(microzoom)
-    if burn_subtitles and subtitles and subtitles.exists():
-        tail.append(_ass_filter(subtitles))
-    if viral_fx:
-        progress = _progress_filter(duration)
-        if progress:
-            tail.append(progress)
-    suffix = "," + ",".join(tail) if tail else ""
+    pan_end = duration - DIAGRAM_CLOSE_SECONDS
+    pan = diagram_roi is not None and pan_end - DIAGRAM_CONTEXT_SECONDS >= 0.001
     source = f"[0:v]{ENHANCE_FAST_FILTER}," if enhance == "fast" else "[0:v]"
+    graph: list[str] = []
+    diagram_source = source
     if split_webcam:
-        border_x = (1080 - WEBCAM_WIDTH) // 2
-        return ";".join(
-            [
-                f"color=c=0x0B0F12:s=1080x1920:d={duration:.3f}[canvas]",
-                f"{source}split=2[web][diag]",
-                f"[web]{_webcam_crop(webcam_corner)},"
-                f"scale={WEBCAM_WIDTH}:{WEBCAM_HEIGHT}:flags=lanczos,cas=0.35,setsar=1[webcam]",
-                f"[diag]{diagram_crop}[diagram]",
-                f"[canvas][diagram]overlay=0:{DIAGRAM_Y}:format=auto[base]",
-                f"[base][webcam]overlay=(W-w)/2:{WEBCAM_Y}:format=auto,"
-                f"drawbox=x={border_x}:y={WEBCAM_Y}:w={WEBCAM_WIDTH}:h={WEBCAM_HEIGHT}:"
-                f"color={DIAGRAM_BORDER_COLOR}:t=2{suffix},setsar=1[vout]",
-            ]
+        graph.append(f"{source}split=2[web][slide]")
+        diagram_source = "[slide]"
+        graph.append(
+            f"[web]{_webcam_crop(webcam_corner)},"
+            f"scale={WEBCAM_WIDTH}:{WEBCAM_HEIGHT}:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop={WEBCAM_WIDTH}:{WEBCAM_HEIGHT},cas=0.35,setsar=1[webcam]"
         )
-    return ";".join(
-        [
-            f"{source}split=2[bg][fg]",
-            "[bg]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
-            "crop=1080:1920,boxblur=24:2,setsar=1[bgout]",
-            f"[fg]{diagram_crop}[fgout]",
-            f"[bgout][fgout]overlay=(W-w)/2:(H-h)/2:format=auto{suffix},setsar=1[vout]",
-        ]
-    )
+    if pan:
+        graph.extend((
+            f"{diagram_source}split=2[full][detail]",
+            f"[full]{_diagram_fit()}[panorama]",
+            f"[detail]{_diagram_pan_filter(diagram_roi, pan_end)}[zoom]",
+        ))
+        diagram_source = (
+            f"[panorama][zoom]overlay=enable='gte(t,{DIAGRAM_CONTEXT_SECONDS:.3f})"
+            f"*lt(t,{pan_end:.3f})':format=auto,"
+        )
+    else:
+        diagram_source += f"{_diagram_fit()},"
+
+    canvas = f"pad=1080:1920:0:{DIAGRAM_Y}:color={DIAGRAM_BACKGROUND}"
+    composed = f"{diagram_source}{canvas}"
+    if split_webcam:
+        graph.append(f"{composed}[base]")
+        border_x = (1080 - WEBCAM_WIDTH) // 2
+        composed = (
+            f"[base][webcam]overlay={border_x}:{WEBCAM_Y}:format=yuv444,"
+            f"drawbox=x={border_x}:y={WEBCAM_Y}:w={WEBCAM_WIDTH}:h={WEBCAM_HEIGHT}:"
+            f"color={DIAGRAM_BORDER_COLOR}:t=2"
+        )
+    if burn_subtitles and subtitles and subtitles.exists():
+        composed += f",{_ass_filter(subtitles)}"
+    if viral_fx and (progress := _progress_filter(duration)):
+        composed += f",{progress}"
+    graph.append(f"{composed},setsar=1[vout]")
+    return ";".join(graph)
 
 
 def build_video_filter(
@@ -1173,10 +1165,14 @@ def write_ass(
     hook: str | None = None,
     title: str = "",
     viral_fx: bool = True,
+    presentation_layout: bool = False,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        ass_from_transcript(transcript, start, end, hook=hook, title=title, viral_fx=viral_fx),
+        ass_from_transcript(
+            transcript, start, end, hook=hook, title=title, viral_fx=viral_fx,
+            presentation_layout=presentation_layout,
+        ),
         encoding="utf-8",
     )
 

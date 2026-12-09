@@ -57,6 +57,8 @@ def find_speaker_crop(
             continue
         x, y, face_w, face_h = max(faces, key=lambda face: float(face[2] * face[3]))
         weight = float(face_w * face_h) / float(width * height)
+        if weight < 0.045 and (x > width * 0.62 or x < width * 0.15) and y > height * 0.60:
+            weight *= 0.20
         if y > height * 0.65:
             weight *= 0.6
         detections.append((float(x + face_w / 2), weight))
