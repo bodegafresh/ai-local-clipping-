@@ -174,6 +174,10 @@ Cada corrida escribe `<nombre de salida>.run.json` al cerrar, también ante erro
 
 El informe registra el endpoint como ruta de API. Los prompts, las respuestas de texto, las imágenes y las URLs con credenciales permanecen fuera del informe. La configuración efectiva aparece como campos permitidos y las transferencias solo como conteos de bytes. El informe se genera también con `--no-cache`.
 
+## Comparar modelos localmente
+
+El benchmark llama a los especialistas de producción con el mismo material, separa corridas frías y calientes y guarda informes JSON y CSV. Incluye una matriz textual, una visual y un modo opcional de render completo. [Comandos para Fedora, métricas y rúbrica](benchmarks/README.md).
+
 ## Formato de `clips.json`
 
 ```json
