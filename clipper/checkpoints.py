@@ -31,11 +31,22 @@ DEPENDENCIES = {
 def default_cache_dir() -> Path:
     configured = os.environ.get("XDG_CACHE_HOME")
     base = Path(configured).expanduser() if configured else Path.home() / ".cache"
+    if not base.is_absolute():
+        base = Path.home() / ".cache"
     return base / "ai-local-clipping"
 
 
 def _json_bytes(value: Any) -> bytes:
-    return json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+    def canonical(item: Any) -> Any:
+        if isinstance(item, dict):
+            return {str(key): canonical(val) for key, val in item.items()}
+        if isinstance(item, (list, tuple)):
+            return [canonical(val) for val in item]
+        return item
+
+    return json.dumps(
+        canonical(value), sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+    ).encode("utf-8")
 
 
 def fingerprint(value: Any) -> str:

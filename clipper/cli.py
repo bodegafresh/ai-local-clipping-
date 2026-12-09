@@ -18,6 +18,7 @@ from .audio_enrich import enrich_transcript_with_audio
 from .checkpoints import (
     DEPENDENCIES, Checkpoints, atomic_json, atomic_write, default_cache_dir, destination_lock, file_hash, fingerprint,
 )
+from .editorial import apply_editorial
 from .framing import find_speaker_crop
 from .inference import PROFILE_FIELDS, InferenceMetrics, RequestBudget
 from .media import (
@@ -42,7 +43,7 @@ from .media_checkpoints import (
     sfx_identity, valid_files, validated_transcript,
 )
 from .ollama import OllamaClient, polish_clip_subtitles
-from .selection import RecoveryPolicy, select_clips, validate_seconds
+from .selection import RecoveryPolicy, reconcile_visual, select_clips, validate_seconds
 from .schema import (
     ClipError,
     ClipSettings,
@@ -50,8 +51,6 @@ from .schema import (
     build_output,
     clip_metadata,
     detect_gaming_style,
-    filter_low_quality_candidates,
-    sanitize_candidate,
     normalize_source_url,
     viral_highlight_times,
     write_clip_text,
@@ -134,6 +133,9 @@ def build_parser() -> argparse.ArgumentParser:
     recovery.add_argument("--selection-requests-per-block", type=int, default=3, help="Cupo HTTP por bloque y sus hijos")
     recovery.add_argument("--vision-budget", type=float, default=120, help="Segundos para verificación visual")
     recovery.add_argument("--subtitles-budget", type=float, default=90, help="Segundos para corrección de subtítulos")
+    recovery.add_argument("--editorial-budget", type=float, default=75, help="Segundos para redactar el copy")
+    parser.add_argument("--editorial-model", help="Modelo Ollama para redactar el copy")
+    parser.add_argument("--no-editorial", action="store_true", help="Usa copy determinista local")
     cache = parser.add_argument_group("Checkpoints locales")
     cache_mode = cache.add_mutually_exclusive_group()
     cache_mode.add_argument("--resume", action="store_true", help="Retoma etapas y clips compatibles")
@@ -377,6 +379,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         output = Path(args.output).expanduser().resolve()
         locks = {output.with_name(f".{output.name}.lock")}
+        if args.transcript_out:
+            target = Path(args.transcript_out).expanduser().resolve()
+            if target == output:
+                raise ClipError("--transcript-out debe tener una ruta distinta de --output")
+            locks.add(target.with_name(f".{target.name}.lock"))
         if args.render_dir:
             locks.add(Path(args.render_dir).expanduser().resolve() / ".ai-local-clipping.lock")
         with ExitStack() as stack:
@@ -440,6 +447,7 @@ def _run(
         policy = RecoveryPolicy(args.selection_budget, args.selection_requests_per_block)
         validate_seconds(args.vision_budget)
         validate_seconds(args.subtitles_budget)
+        validate_seconds(args.editorial_budget)
     except ValueError as exc:
         raise ClipError(str(exc)) from exc
 
@@ -448,6 +456,8 @@ def _run(
         overrides={field: getattr(args, f"ollama_{field}") for field in PROFILE_FIELDS},
         on_metrics=_print_inference_metrics,
     )
+    if args.editorial_model:
+        client.text_models["editorial"] = args.editorial_model
     url: str | None = None
     if is_url(args.input):
         url = args.input
@@ -561,6 +571,7 @@ def _run(
             )
             timer.mark("whisper", started)
             transcript.duration = duration
+            transcript = validated_transcript(asdict(transcript), duration)
         cache.put("transcript", raw_inputs, asdict(transcript))
 
     enrich_inputs = {"audio": audio_inputs, "transcript": asdict(transcript), "algorithm": 1}
@@ -603,6 +614,7 @@ def _run(
     timer.record("ollama_model_check", selection.model_check_seconds)
     timer.mark("ollama_texto", started + selection.model_check_seconds)
     warnings.extend(selection.warnings)
+    selection_warnings_end = len(warnings)
     for warning in selection.warnings:
         print(warning, file=sys.stderr)
     summary, candidates = selection.summary, selection.candidates
@@ -636,16 +648,25 @@ def _run(
         peaks=enrichment.peaks,
         warnings=warnings,
         budget=vision_budget,
+        cache=cache,
     )
     timer.mark("vision_llm", started)
 
-    if args.min_clip_words is not None and args.min_clip_words < 1:
-        raise ClipError("--min-clip-words debe ser positivo")
     editorial_style = summary.get("estilo_aplicado", effective_style) if effective_style == "auto" else effective_style
-    candidates = filter_low_quality_candidates(candidates, transcript, style=editorial_style, min_words=args.min_clip_words)
+    candidates = reconcile_visual(
+        candidates, selection, transcript, settings, style=editorial_style, min_words=args.min_clip_words,
+    )
+    started = timer.start()
+    candidates = apply_editorial(
+        client, candidates, transcript, editorial_style, cache=cache,
+        budget=RequestBudget(monotonic() + args.editorial_budget), enabled=not args.no_editorial, warnings=warnings,
+    )
+    timer.mark("editorial", started)
+    for warning in warnings[selection_warnings_end:]:
+        if "RESULTADO_DEGRADADO" in warning:
+            print(warning, file=sys.stderr)
     for rank, clip in enumerate(candidates, 1):
         clip.rank = rank
-        sanitize_candidate(clip, editorial_style)
         if "FALLBACK_CALIDAD" in clip.reason:
             warnings.append("FALLBACK_CALIDAD: ningún clip superó el filtro; revisar antes de publicar.")
             print(warnings[-1])
@@ -736,14 +757,16 @@ def _run(
                 futures = [(job[0], executor.submit(render_job, *job)) for job in jobs]
                 for index, future in futures:
                     results[index] = future.result()
+        rendered_now = {job[0] for job in jobs}
         for index, clip in enumerate(candidates, 1):
             export_key = {"version": 1, "destination": str(render_dir), "index": index,
                           "clip": asdict(clip), "source_url": source_url}
-            saved = cache.get("export", export_key)
-            if saved is None or not valid_files(render_dir, index, saved, EXPORT_EXTENSIONS):
+            saved = cache.get("export", export_key) if index not in rendered_now else None
+            if index in rendered_now or saved is None or not valid_files(render_dir, index, saved, EXPORT_EXTENSIONS):
                 txt, meta = (render_dir / f"clip_{index:02d}.{ext}" for ext in EXPORT_EXTENSIONS)
-                atomic_write(txt, clip_post_text(clip, source_url).encode("utf-8"))
-                atomic_json(meta, clip_metadata(clip, index, source_url))
+                if index not in rendered_now:
+                    atomic_write(txt, clip_post_text(clip, source_url).encode("utf-8"))
+                    atomic_json(meta, clip_metadata(clip, index, source_url))
                 if cache.root is not None:
                     cache.put("export", export_key, {"txt": file_hash(txt), "json": file_hash(meta)})
             crop, framing_mode, clip_warnings, clip_timings = results[index]

@@ -31,6 +31,13 @@ class CheckpointsTests(unittest.TestCase):
             self.assertIsNone(resumed.get("selection", key))
             self.assertTrue(resumed.warnings)
 
+    def test_numeric_segment_indexes_keep_the_same_digest_after_json(self):
+        with TemporaryDirectory() as directory:
+            cache = Checkpoints(Path(directory))
+            content = {"peaks": {1: 1.5, 2: 2.5, 10: 10.5}}
+            cache.put("enrichment", "key", content)
+            self.assertEqual(cache.get("enrichment", "key")["peaks"]["10"], 10.5)
+
     def test_legacy_transcript_times(self):
         transcript = asdict(Transcript([Segment(3, 20, "Fragmento")], "es", 20))
         self.assertEqual(validated_transcript(transcript, 30, legacy_import=True).duration, 30)
@@ -79,9 +86,9 @@ class CheckpointsTests(unittest.TestCase):
             first, second = proposal(60, 80), proposal(90, 110)
             with self.assertRaises(KeyboardInterrupt):
                 run(Checkpoints(root), [reply(first), KeyboardInterrupt()], "digest-a")
-            result, calls = run(Checkpoints(root, resume=True), [reply(second), reply(first, second)], "digest-a")
+            result, calls = run(Checkpoints(root, resume=True), [reply(second)], "digest-a")
             self.assertEqual([c.start for c in result.candidates], [60, 90])
             self.assertIn("90.000", calls[0][0]["prompt"])
+            self.assertEqual(len(calls), 1)
+            _, calls = run(Checkpoints(root, resume=True), [reply(first), reply(second)], "digest-b")
             self.assertEqual(len(calls), 2)
-            _, calls = run(Checkpoints(root, resume=True), [reply(first), reply(second), reply(first, second)], "digest-b")
-            self.assertEqual(len(calls), 3)

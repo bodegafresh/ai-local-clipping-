@@ -118,7 +118,7 @@ class InferenceProfile:
 
 
 INFERENCE_DEFAULTS = {
-    "selector": InferenceProfile(),
+    "selector": InferenceProfile(num_predict=2048),
     "ranking": InferenceProfile(temperature=0.1),
     "editorial": InferenceProfile(num_predict=768),
     "vision": InferenceProfile(num_ctx=8192, num_predict=768, temperature=0.1),
