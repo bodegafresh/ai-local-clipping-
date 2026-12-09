@@ -24,16 +24,16 @@ _EVENTS = {
     "cache", "export",
 }
 _REASONS = {
-    "http", "timeout", "configuration", "connection", "capability", "input_budget", "output_budget", "truncated",
+    "http", "timeout", "resource_exhausted", "configuration", "connection", "capability", "input_budget", "output_budget", "truncated",
     "incomplete", "invalid_json", "invalid_schema", "schema_unsupported", "request_budget", "unexpected",
-    "low_word_count", "mic_check", "quality_gate", "heuristic", "editorial", "visual", "subtitles",
+    "low_word_count", "mic_check", "quality_gate", "heuristic", "editorial", "visual", "subtitles", "encoder",
     "bounded_time", "missing_model", "disabled", "not_applicable", "deduplicated", "diversity",
     "corrupt", "miss", "hit", "write", "forced", "bypassed", "outside_block", "invalid_score",
 }
 _TIMINGS = {"face", "layout_cv", "subtitulos", "ffmpeg_render", "metadata"}
 
 
-def _model_label(value: str | None) -> str | None:
+def model_label(value: str | None) -> str | None:
     if value and re.fullmatch(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*(?::[A-Za-z0-9._-]+)?", value):
         return value[:150]
     return None
@@ -69,6 +69,7 @@ class RunTelemetry:
         self.requests: list[dict] = []
         self.events: list[dict] = []
         self.clips: list[dict] = []
+        self.resources: dict = {}
         self._attempts: Counter = Counter()
         self._lock = Lock()
 
@@ -96,7 +97,7 @@ class RunTelemetry:
         self._request({
             "endpoint": metric.endpoint,
             "role": metric.role,
-            "model": _model_label(metric.model),
+            "model": model_label(metric.model),
             "model_digest": metric.model_digest if metric.model_digest and
             re.fullmatch(r"(?:sha256:)?[a-fA-F0-9]{12,64}", metric.model_digest) else None,
             "status": metric.status if metric.status in ("ok", "cancelled") else _code(metric.status) or "unexpected",
@@ -139,11 +140,14 @@ class RunTelemetry:
             row["attempt"] = self._attempts[key]
             self.requests.append(row)
 
-    def clip(self, index: int, state: str, timings: dict[str, float] | None = None) -> None:
+    def clip(
+        self, index: int, state: str, timings: dict[str, float] | None = None, *, encoder: str | None = None,
+    ) -> None:
         if state not in _STATES:
             return
         with self._lock:
             self.clips.append({"clip": index, "status": state,
+                               "encoder": encoder if encoder in ("libx264", "h264_vaapi") else None,
                                "timing_source": "checkpoint" if state == "reused" else "current_run",
                                "stages": {key: _seconds(val) for key, val in (timings or {}).items() if key in _TIMINGS}})
 
@@ -159,7 +163,7 @@ class RunTelemetry:
             "error_kind": _code(error_kind), "started_at": self.started_at,
             "finished_at": datetime.now(timezone.utc).isoformat(),
             "wall_seconds": _seconds(perf_counter() - self.started),
-            "stages": self.stages, "requests": self.requests, "events": self.events,
+            "resources": self.resources, "stages": self.stages, "requests": self.requests, "events": self.events,
             "clips": sorted(self.clips, key=lambda row: row["clip"]),
             "counters": {"events": dict(events), "by_reason": reasons,
                          "requests_by_role": dict(Counter(req["role"] or "unknown" for req in self.requests)),

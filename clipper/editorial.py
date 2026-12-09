@@ -7,7 +7,7 @@ from textwrap import shorten
 from time import monotonic
 
 from .checkpoints import Checkpoints, fingerprint
-from .inference import InferenceError, RequestBudget
+from .inference import InferenceError, InferenceErrorKind, RequestBudget
 from .ollama import OllamaClient, SOCIAL_RULES
 from .telemetry import inference_scope
 from .schema import ClipCandidate, Transcript, sanitize_candidate, sanitize_social_copy
@@ -136,6 +136,8 @@ def apply_editorial(
                 except (InferenceError, ValueError) as exc:
                     reason = exc.kind.value if isinstance(exc, InferenceError) else str(exc)
                     warnings.append(f"RESULTADO_DEGRADADO: clip_{index:02d} usa copy local ({reason}).")
+                    if isinstance(exc, InferenceError) and exc.kind is InferenceErrorKind.RESOURCE_EXHAUSTED:
+                        enabled = False
             else:
                 warnings.append("RESULTADO_DEGRADADO: presupuesto editorial agotado. Se usó copy local.")
                 enabled = False

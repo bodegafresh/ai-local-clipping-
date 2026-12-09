@@ -425,7 +425,7 @@ def refine_candidates(
                 client.telemetry.event("fallback", "vision", reason="visual", unit=("clip", str(index)))
             if warnings is not None:
                 warnings.append(f"RESULTADO_DEGRADADO: verificación visual falló en clip_{index:02d}: {exc}")
-            if isinstance(exc, InferenceError) and exc.kind in size_errors:
+            if isinstance(exc, InferenceError) and exc.kind in size_errors | {InferenceErrorKind.RESOURCE_EXHAUSTED}:
                 if warnings is not None:
                     warnings.append("Se omiten las peticiones visuales restantes y se conserva el encuadre local.")
                 visual_disabled = True

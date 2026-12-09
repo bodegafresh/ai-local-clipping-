@@ -110,7 +110,7 @@ def recovery_action(error: InferenceError) -> RecoveryAction:
         return RecoveryAction.SPLIT
     if kind in {InferenceErrorKind.INVALID_JSON, InferenceErrorKind.INVALID_SCHEMA}:
         return RecoveryAction.REPAIR
-    if kind is InferenceErrorKind.REQUEST_BUDGET:
+    if kind in (InferenceErrorKind.REQUEST_BUDGET, InferenceErrorKind.RESOURCE_EXHAUSTED):
         return RecoveryAction.STOP
     return RecoveryAction.PERMANENT
 
@@ -198,6 +198,12 @@ def _segment_parts(segment: Segment, max_chars: int) -> list[Segment]:
     # A segment without word times can be split as text. Keep its reported
     # time range on every fragment, since there is no finer timing evidence.
     return [Segment(segment.start, segment.end, text) for text in wrap(segment.text, width=available)]
+
+
+def validate_overlap(seconds: float) -> float:
+    if not math.isfinite(seconds) or not 0 <= seconds <= 30:
+        raise ValueError("El solapamiento debe estar entre 0 y 30 segundos")
+    return seconds
 
 
 def plan_blocks(transcript: Transcript, max_chars: int, overlap_seconds: float) -> list[TranscriptBlock]:
@@ -298,6 +304,7 @@ class _Selection:
         self.failures: list[TranscriptBlock] = []
         self.summaries: list[dict[str, Any]] = []
         self.candidates: list[ClipCandidate] = []
+        self.resource_exhausted = False
 
     def preflight(self, budget: RequestBudget) -> bool:
         for attempt in range(3):
@@ -357,8 +364,10 @@ class _Selection:
         repair = False
         error_label = "presupuesto agotado"
         attempt = 0
-        reason = "bounded_time"
-        while budget.available():
+        reason = "resource_exhausted" if self.resource_exhausted else "bounded_time"
+        if self.resource_exhausted:
+            error_label = "memoria insuficiente de Ollama"
+        while budget.available() and not self.resource_exhausted:
             available = budget.deadline - budget.clock()
             reserve = budget.remaining_requests is not None and budget.remaining_requests > 1
             timeout = available * (2 / 3 if reserve and attempt == 0 else 1.0)
@@ -393,6 +402,10 @@ class _Selection:
                 action = recovery_action(exc)
                 if action is RecoveryAction.PERMANENT:
                     raise
+                if exc.kind is InferenceErrorKind.RESOURCE_EXHAUSTED:
+                    self.resource_exhausted = True
+                    self.warnings.append("RESULTADO_DEGRADADO: Ollama sin memoria. Se detuvo la selección LLM.")
+                    break
                 slots = budget.remaining_requests or 0
                 if slots >= 2 and depth < 2 and (
                     action is RecoveryAction.SPLIT or exc.kind is InferenceErrorKind.TIMEOUT
@@ -453,9 +466,7 @@ def reconcile_visual(
     preferred = dedupe_candidates(qualified(refined), settings.clip_count)
     backups = qualified([*selection.candidates, *selection.alternates])
     chosen = _fill(preferred, backups, settings.clip_count)
-    if chosen:
-        return chosen
-    return filter_low_quality_candidates(selection.candidates, transcript, style=style, min_words=min_words)
+    return chosen
 
 def select_clips(
     client: OllamaClient,
@@ -463,6 +474,7 @@ def select_clips(
     settings: ClipSettings,
     *,
     chunk_chars: int = 12_000,
+    overlap_seconds: float | None = None,
     style: str = "auto",
     min_words: int | None = None,
     policy: RecoveryPolicy = RecoveryPolicy(),
@@ -471,7 +483,8 @@ def select_clips(
     cache: Checkpoints | None = None,
 ) -> SelectionResult:
     deadline = clock() + policy.seconds
-    blocks = plan_blocks(transcript, chunk_chars, overlap_seconds=min(15.0, settings.max_duration / 2))
+    overlap = min(15.0, settings.max_duration / 2) if overlap_seconds is None else validate_overlap(overlap_seconds)
+    blocks = plan_blocks(transcript, chunk_chars, overlap_seconds=overlap)
     selection = _Selection(client, transcript, settings, style, sleeper, cache)
     if client.telemetry is not None:
         client.telemetry.event("block_planned", "selection", count=len(blocks))
@@ -556,10 +569,6 @@ def select_clips(
             f"RESULTADO_DEGRADADO: {len(selection.failures)} bloque(s) sin respuesta utilizable de Ollama."
         )
 
-    if not ranked and selection.candidates:
-        ranked = filter_low_quality_candidates(
-            selection.candidates, transcript, style=applied_style, min_words=min_words,
-        )
     summaries = [item for item in selection.summaries if item["general"]]
     summary = dict(summaries[0]) if summaries else normalize_summary({})
     summary["temas"] = list(dict.fromkeys(topic for item in summaries for topic in item["temas"]))[:10]

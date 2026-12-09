@@ -1004,6 +1004,13 @@ def build_render_command(
     return command
 
 
+_VAAPI_FALLBACK = "VA-API falló"
+
+
+def used_software_fallback(warnings: list[str]) -> bool:
+    return any(warning.startswith(_VAAPI_FALLBACK) for warning in warnings)
+
+
 def render_clip(
     video: Path,
     start: float,
@@ -1144,7 +1151,7 @@ def render_clip(
         if encoder != "h264_vaapi":
             raise
         if warnings is not None:
-            warnings.append(f"VA-API falló ({exc}); se usó libx264 veryfast.")
+            warnings.append(f"{_VAAPI_FALLBACK} ({exc}); se usó libx264 veryfast.")
         options["encoder"] = "libx264"
         command = build_render_command(source, render_start, render_end, output, vertical, **options)
         if verbose:
