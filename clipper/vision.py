@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from .framing import _cascade_path
-from .inference import InferenceError, InferenceErrorKind
+from .inference import InferenceError, InferenceErrorKind, RequestBudget
 from .media import run
 from .ollama import OllamaClient, style_prompt
 from .schema import ClipCandidate, ClipError, ClipSettings, Transcript, _as_roi
@@ -135,22 +135,27 @@ def detect_layout_cv(
     return DiagramLayout(has_diagram, roi, _detect_webcam_corner(gray))
 
 
-def find_vision_model(client: OllamaClient, preferred: str | None = None) -> str | None:
-    deadline = monotonic() + min(client.profiles["vision"].timeout, 10)
+def find_vision_model(
+    client: OllamaClient, preferred: str | None = None, *, budget: RequestBudget | None = None,
+) -> str | None:
+    clock = budget.clock if budget is not None else monotonic
+    deadline = clock() + min(client.profiles["vision"].timeout, 10)
+    if budget is not None:
+        deadline = min(deadline, budget.deadline)
     if preferred:
-        name = client.installed_name(preferred, deadline)
-        if name is not None and client.model_capabilities(name, deadline).supports("vision") is True:
+        name = client.installed_name(preferred, deadline, budget)
+        if name is not None and client.model_capabilities(name, deadline, budget).supports("vision") is True:
             return name
         raise InferenceError(
             InferenceErrorKind.CAPABILITY, f"El modelo visual '{preferred}' no está instalado o no anuncia visión"
         )
-    names = client.list_models(deadline=deadline)
+    names = client.list_models(deadline=deadline, budget=budget)
     shortlist = list(dict.fromkeys(
         [name for hint in VISION_HINTS for name in names if hint in name.lower()] + names
     ))
     for name in shortlist:
         try:
-            if client.model_capabilities(name, deadline).supports("vision") is True:
+            if client.model_capabilities(name, deadline, budget).supports("vision") is True:
                 return name
         except InferenceError as exc:
             if exc.http_status != 404:
@@ -277,6 +282,7 @@ def refine_candidates(
     *,
     peaks: dict[int, float] | None = None,
     warnings: list[str] | None = None,
+    budget: RequestBudget | None = None,
 ) -> list[ClipCandidate]:
     if not model:
         if warnings is not None:
@@ -292,8 +298,18 @@ def refine_candidates(
         if style == "gaming"
         else ""
     )
-    frames_by_clip = extract_keyframes_batch(video, candidates, workdir, peaks=peaks)
+    frames_by_clip = None
     for index, clip in enumerate(candidates[:8], start=1):
+        if budget is not None and not budget.available():
+            if warnings is not None:
+                warnings.append("RESULTADO_DEGRADADO: presupuesto visual agotado. Se conservó la selección textual.")
+            break
+        if frames_by_clip is None:
+            frames_by_clip = extract_keyframes_batch(video, candidates, workdir, peaks=peaks)
+            if budget is not None and not budget.available():
+                if warnings is not None:
+                    warnings.append("RESULTADO_DEGRADADO: presupuesto visual agotado durante la extracción de fotogramas.")
+                break
         frames = frames_by_clip.get(index, [])
         images = _encode(frames)
         if not images:
@@ -314,7 +330,8 @@ def refine_candidates(
             "top-right, top-left o none. Devuelve score_visual de 1 a 100 y una razon breve."
         )
         try:
-            result = client.chat_with_images(model, prompt, images)
+            result = (client.chat_with_images(model, prompt, images, budget=budget)
+                      if budget is not None else client.chat_with_images(model, prompt, images))
         except ClipError as exc:
             if warnings is not None:
                 warnings.append(f"Verificación visual falló en clip_{index:02d}: {exc}")

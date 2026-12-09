@@ -8,7 +8,7 @@ import math
 import socket
 from threading import TIMEOUT_MAX, Event, Lock, Thread
 from time import monotonic
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 from urllib.parse import urlsplit
 
 from .schema import ClipError
@@ -29,6 +29,7 @@ class InferenceErrorKind(str, Enum):
     HTTP = "http"
     CAPABILITY = "capability"
     SCHEMA_UNSUPPORTED = "schema_unsupported"
+    REQUEST_BUDGET = "request_budget"
     INPUT_BUDGET = "input_budget"
     OUTPUT_BUDGET = "output_budget"
     INCOMPLETE = "incomplete"
@@ -48,6 +49,38 @@ class InferenceError(ClipError):
         super().__init__(message)
         self.kind = kind
         self.http_status = http_status
+
+
+@dataclass
+class RequestBudget:
+    deadline: float
+    remaining_requests: int | None = None
+    clock: Callable[[], float] = monotonic
+
+    def available(self) -> bool:
+        return self.clock() < self.deadline and self.remaining_requests != 0
+
+    def consume(self, deadline: float) -> None:
+        if self.clock() >= min(self.deadline, deadline):
+            raise _timeout()
+        if self.remaining_requests is not None:
+            if self.remaining_requests <= 0:
+                raise InferenceError(InferenceErrorKind.REQUEST_BUDGET, "Cupo de solicitudes Ollama agotado")
+            self.remaining_requests -= 1
+
+
+def _http_error_kind(status: int, body: bytes) -> InferenceErrorKind:
+    if _schema_unsupported(status, body):
+        return InferenceErrorKind.SCHEMA_UNSUPPORTED
+    if status == 413:
+        return InferenceErrorKind.INPUT_BUDGET
+    if status in (400, 422):
+        detail = body.decode("utf-8", errors="replace").lower()
+        if any(text in detail for text in ("context length", "context window", "context size")) and any(
+            text in detail for text in ("exceed", "too long", "too large", "too small", "maximum")
+        ):
+            return InferenceErrorKind.INPUT_BUDGET
+    return InferenceErrorKind.HTTP
 
 
 @dataclass(frozen=True)
@@ -382,11 +415,7 @@ class OllamaTransport:
                 with connection.getresponse() as response:
                     if not 200 <= response.status < 300:
                         detail = response.read(ERROR_BYTES)
-                        kind = (
-                            InferenceErrorKind.SCHEMA_UNSUPPORTED
-                            if _schema_unsupported(response.status, detail)
-                            else InferenceErrorKind.HTTP
-                        )
+                        kind = _http_error_kind(response.status, detail)
                         raise InferenceError(kind, f"Ollama devolvió HTTP {response.status}", http_status=response.status)
                     if response.length is not None and response.length > limit:
                         raise InferenceError(InferenceErrorKind.OUTPUT_BUDGET, "Respuesta Ollama demasiado grande")

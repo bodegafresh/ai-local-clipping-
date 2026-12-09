@@ -1,0 +1,448 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from enum import Enum, auto
+import math
+from random import uniform
+import re
+from textwrap import shorten, wrap
+from time import monotonic, sleep
+from typing import Any, Callable
+
+from .inference import InferenceError, InferenceErrorKind, RequestBudget
+from .ollama import (
+    COMPACT_SELECTION_FORMAT, OllamaClient, _resolve_style, chunk_transcript, ranking_prompt, selection_prompt,
+)
+from .schema import (
+    ClipCandidate,
+    ClipSettings,
+    Segment,
+    Transcript,
+    candidates_overlap,
+    dedupe_candidates,
+    filter_low_quality_candidates,
+    heuristic_candidates,
+    normalize_selection,
+    normalize_summary,
+    sanitize_candidate,
+    sanitize_social_copy,
+)
+
+
+@dataclass(frozen=True)
+class RecoveryPolicy:
+    seconds: float = 360.0
+    requests_per_block: int = 3
+
+    def __post_init__(self) -> None:
+        validate_seconds(self.seconds)
+        if type(self.requests_per_block) is not int or not 1 <= self.requests_per_block <= 8:
+            raise ValueError("El cupo por bloque debe estar entre 1 y 8")
+
+
+def validate_seconds(value: float) -> float:
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError("El presupuesto de la etapa debe ser finito y positivo")
+    return value
+
+
+class RecoveryAction(Enum):
+    RETRY = auto()
+    SPLIT = auto()
+    REPAIR = auto()
+    STOP = auto()
+    PERMANENT = auto()
+
+
+def recovery_action(error: InferenceError) -> RecoveryAction:
+    kind = error.kind
+    if kind in {InferenceErrorKind.TIMEOUT, InferenceErrorKind.CONNECTION, InferenceErrorKind.INCOMPLETE}:
+        return RecoveryAction.RETRY
+    if kind == InferenceErrorKind.HTTP and error.http_status is not None:
+        if error.http_status in (408, 429) or 500 <= error.http_status < 600:
+            return RecoveryAction.RETRY
+    if kind in {InferenceErrorKind.TRUNCATED, InferenceErrorKind.INPUT_BUDGET, InferenceErrorKind.OUTPUT_BUDGET}:
+        return RecoveryAction.SPLIT
+    if kind in {InferenceErrorKind.INVALID_JSON, InferenceErrorKind.INVALID_SCHEMA}:
+        return RecoveryAction.REPAIR
+    if kind is InferenceErrorKind.REQUEST_BUDGET:
+        return RecoveryAction.STOP
+    return RecoveryAction.PERMANENT
+
+
+@dataclass(frozen=True)
+class TranscriptBlock:
+    id: str
+    segments: tuple[Segment, ...]
+    core: tuple[Segment, ...]
+
+    @property
+    def start(self) -> float:
+        return self.segments[0].start
+
+    @property
+    def end(self) -> float:
+        return max(segment.end for segment in self.segments)
+
+    @property
+    def core_range(self) -> tuple[float, float]:
+        return self.core[0].start, max(segment.end for segment in self.core)
+
+    def split(self) -> tuple[TranscriptBlock, TranscriptBlock] | None:
+        pieces = self.core
+        if len(pieces) == 1:
+            pieces = tuple(_segment_parts(pieces[0], (_chars(pieces[0]) + 24) // 2))
+        if len(pieces) < 2:
+            return None
+        total = sum(map(_chars, pieces))
+        size = 0
+        midpoint = 1
+        for index, segment in enumerate(pieces[:-1], start=1):
+            size += _chars(segment)
+            midpoint = index
+            if size >= total / 2:
+                break
+        left, right = pieces[:midpoint], pieces[midpoint:]
+        return TranscriptBlock(f"{self.id}.1", left, left), TranscriptBlock(f"{self.id}.2", right, right)
+
+
+@dataclass
+class SelectionResult:
+    summary: dict[str, Any]
+    candidates: list[ClipCandidate]
+    warnings: list[str]
+    model_ready: bool
+    model_check_seconds: float
+
+
+def _chars(segment: Segment) -> int:
+    return len(segment.text) + 24
+
+
+def _segment_parts(segment: Segment, max_chars: int) -> list[Segment]:
+    if _chars(segment) <= max_chars:
+        return [segment]
+    available = max(1, max_chars - 24)
+    tags = re.findall(r"\[(?:PAUSA[^\]]*|ÉNFASIS ALTO|REACCIÓN/RISAS)\]", segment.text)
+    spoken = segment.text
+    for tag in tags:
+        spoken = spoken.replace(tag, "")
+    word_text = "".join("".join(word.text.split()) for word in segment.words)
+    aligned = word_text == "".join(spoken.split())
+    if aligned and segment.words and all(0 < len(word.text) <= available for word in segment.words):
+        result = []
+        words = []
+        size = 0
+        for word in segment.words:
+            if words and size + 1 + len(word.text) > available:
+                result.append(Segment(words[0].start, max(item.end for item in words),
+                                      " ".join(item.text for item in words), list(words)))
+                words.clear()
+                size = 0
+            words.append(word)
+            size += int(len(words) > 1) + len(word.text)
+        if words:
+            result.append(Segment(words[0].start, max(item.end for item in words),
+                                  " ".join(item.text for item in words), list(words)))
+        if len(result) > 1:
+            for tag in tags:
+                if _chars(result[-1]) + len(tag) + 1 <= max_chars:
+                    result[-1].text += f" {tag}"
+            return result
+    # A segment without word times can be split as text. Keep its reported
+    # time range on every fragment, since there is no finer timing evidence.
+    return [Segment(segment.start, segment.end, text) for text in wrap(segment.text, width=available)]
+
+
+def plan_blocks(transcript: Transcript, max_chars: int, overlap_seconds: float) -> list[TranscriptBlock]:
+    source = sorted(transcript.segments, key=lambda segment: segment.start)
+    if not source:
+        return []
+    if sum(map(_chars, source)) <= max_chars:
+        block = tuple(source)
+        return [TranscriptBlock("1", block, block)]
+
+    primary_limit = max_chars - max_chars // 8
+    segments = [part for segment in source for part in _segment_parts(segment, max_chars)]
+    groups = [chunk.segments for chunk in chunk_transcript(
+        Transcript(segments, transcript.language, transcript.duration), primary_limit
+    )]
+
+    blocks = []
+    for index, group in enumerate(groups):
+        if not group:
+            continue
+        overlap = []
+        size = sum(map(_chars, group))
+        if index > 0:
+            for segment in reversed(groups[index - 1]):
+                if (
+                    segment.start < group[0].start - overlap_seconds
+                    or segment.end > group[0].start
+                    or size + _chars(segment) > max_chars
+                ):
+                    break
+                overlap.append(segment)
+                size += _chars(segment)
+        blocks.append(TranscriptBlock(str(index + 1), tuple(reversed(overlap)) + tuple(group), tuple(group)))
+    return blocks
+
+
+def _retry_pause(budget: RequestBudget, retry: int, sleeper: Callable[[float], None]) -> bool:
+    delay = min(4.0, 0.5 * 2**min(retry, 3) * uniform(0.8, 1.2))
+    if not budget.available() or budget.clock() + delay >= budget.deadline:
+        return False
+    sleeper(delay)
+    return budget.available()
+
+
+def _error_label(error: InferenceError) -> str:
+    status = f", HTTP {error.http_status}" if error.http_status is not None else ""
+    return f"{error.kind.value}{status}"
+
+
+def _block_selection(
+    raw: dict[str, Any], block: TranscriptBlock, transcript: Transcript, settings: ClipSettings, style: str,
+) -> tuple[dict[str, Any], list[ClipCandidate]]:
+    clips = []
+    for item in raw.get("clips", []):
+        start, end = item.get("inicio"), item.get("fin")
+        if type(start) not in (float, int) or type(end) not in (float, int):
+            continue
+        # Transcript lines display tenths of a second. Reconcile boundary
+        # rounding with source timestamps before normalizing clip durations.
+        if block.start - 0.05 <= start < end <= block.end + 0.05:
+            start, end = max(block.start, start), min(block.end, end)
+            if any(segment.start < end and segment.end > start for segment in block.segments):
+                clips.append({**item, "inicio": start, "fin": end})
+    bounded = replace(transcript, duration=block.end)
+    summary, candidates = normalize_selection({**raw, "clips": clips}, bounded, settings, style=style)
+    summary["estilo_aplicado"] = _resolve_style(raw, style)
+    return summary, [clip for clip in candidates if block.start - 1e-6 <= clip.start
+                     and clip.end <= block.end + 1e-6 and clip.end > clip.start]
+
+
+class _Selection:
+    def __init__(
+        self, client: OllamaClient, transcript: Transcript, settings: ClipSettings, style: str,
+        sleeper: Callable[[float], None],
+    ) -> None:
+        self.client = client
+        self.transcript = transcript
+        self.settings = settings
+        self.style = style
+        self.sleeper = sleeper
+        self.warnings: list[str] = []
+        self.failures: list[TranscriptBlock] = []
+        self.summaries: list[dict[str, Any]] = []
+        self.candidates: list[ClipCandidate] = []
+
+    def preflight(self, budget: RequestBudget) -> bool:
+        for attempt in range(3):
+            try:
+                self.client.check_model(budget=budget)
+                return True
+            except InferenceError as exc:
+                action = recovery_action(exc)
+                if action is RecoveryAction.PERMANENT:
+                    raise
+                retry = action is RecoveryAction.RETRY or (action is RecoveryAction.REPAIR and attempt == 0)
+                if retry and attempt < 2 and _retry_pause(budget, attempt, self.sleeper):
+                    self.warnings.append(f"Ollama, verificación del modelo: reintento por {_error_label(exc)}.")
+                    continue
+                self.warnings.append(f"Ollama no disponible para selección ({_error_label(exc)}): {exc}.")
+                return False
+        return False
+
+    def process(self, block: TranscriptBlock, settings: ClipSettings, budget: RequestBudget, depth: int = 0) -> None:
+        repair = False
+        error_label = "presupuesto agotado"
+        attempt = 0
+        while budget.available():
+            available = budget.deadline - budget.clock()
+            reserve = budget.remaining_requests is not None and budget.remaining_requests > 1
+            timeout = available * (2 / 3 if reserve and attempt == 0 else 1.0)
+            piece = Transcript(list(block.segments), self.transcript.language, self.transcript.duration)
+            current = replace(settings, clip_count=max(1, settings.clip_count // 2)) if repair else settings
+            prompt = selection_prompt(piece, current, style=self.style, compact=repair)
+            if repair:
+                prompt = "Devuelve solo un objeto JSON completo con todas las claves requeridas.\n" + prompt
+            try:
+                raw = self.client.generate(
+                    prompt, budget=budget, attempt_timeout=timeout,
+                    response_format=COMPACT_SELECTION_FORMAT if repair else None,
+                )
+                summary, candidates = _block_selection(raw, block, piece, current, self.style)
+                self.summaries.append(summary)
+                self.candidates.extend(candidates)
+                return
+            except InferenceError as exc:
+                error_label = _error_label(exc)
+                action = recovery_action(exc)
+                if action is RecoveryAction.PERMANENT:
+                    raise
+                slots = budget.remaining_requests or 0
+                if slots >= 2 and depth < 2 and (
+                    action is RecoveryAction.SPLIT or exc.kind is InferenceErrorKind.TIMEOUT
+                ):
+                    children = block.split()
+                    if children is not None and budget.available():
+                        self.warnings.append(f"Bloque {block.id} subdividido por {error_label}.")
+                        left_slots = slots // 2
+                        left_deadline = (budget.clock() + budget.deadline) / 2
+                        self.process(children[0], current, RequestBudget(left_deadline, left_slots, budget.clock), depth + 1)
+                        self.process(children[1], current, RequestBudget(
+                            budget.deadline, slots - left_slots, budget.clock
+                        ), depth + 1)
+                        return
+                retry = action is RecoveryAction.RETRY or (action is RecoveryAction.REPAIR and not repair)
+                if not retry or not _retry_pause(budget, attempt, self.sleeper):
+                    break
+                repair |= action is RecoveryAction.REPAIR
+                attempt += 1
+                self.warnings.append(f"Bloque {block.id}: reintento {attempt} por {error_label}.")
+
+        self.failures.append(block)
+        start, end = block.core_range
+        self.warnings.append(f"Bloque {block.id} ({start:.1f}–{end:.1f}s) sin selección Ollama por {error_label}.")
+
+    def rank(self, candidates: list[ClipCandidate], budget: RequestBudget) -> tuple[dict[str, Any], list[ClipCandidate]]:
+        summary = {}
+        ranked: list[ClipCandidate] = []
+        reason = "presupuesto agotado"
+        for attempt in range(2):
+            if not budget.available():
+                break
+            prompt = ranking_prompt(candidates, self.settings, self.transcript.language)
+            if attempt:
+                # Preserve the same candidates and ask for the complete object again.
+                prompt = "Responde con un objeto JSON completo, sin texto adicional.\n" + prompt
+            try:
+                remaining = budget.deadline - budget.clock()
+                timeout = remaining * (2 / 3 if attempt == 0 and (budget.remaining_requests or 0) > 1 else 1.0)
+                raw = self.client.generate(prompt, role="ranking", budget=budget, attempt_timeout=timeout)
+                summary, proposed = normalize_selection(raw, self.transcript, self.settings, style=self.style)
+                summary["estilo_aplicado"] = _resolve_style(raw, self.style)
+                ranked = [
+                    clip for clip in proposed
+                    if any(abs(clip.start - original.start) <= 2 and abs(clip.end - original.end) <= 2
+                           for original in candidates)
+                ]
+                if ranked:
+                    alternatives = sorted(candidates, key=lambda clip: (-(clip.score_total or clip.score * 100), clip.start))
+                    return summary, _fill(ranked, alternatives, self.settings.clip_count)
+                reason = "ningún candidato devuelto corresponde a la selección"
+                break
+            except InferenceError as exc:
+                reason = _error_label(exc)
+                if attempt == 0 and recovery_action(exc) in (RecoveryAction.RETRY, RecoveryAction.REPAIR):
+                    if _retry_pause(budget, attempt, self.sleeper):
+                        self.warnings.append(f"Ranking Ollama: reintento por {reason}.")
+                        continue
+                break
+        self.warnings.append(f"RESULTADO_DEGRADADO: ranking Ollama falló ({reason}). Se aplicó ranking determinista.")
+        return {}, dedupe_candidates(candidates, self.settings.clip_count)
+
+
+def _fill(preferred: list[ClipCandidate], alternatives: list[ClipCandidate], count: int) -> list[ClipCandidate]:
+    chosen = list(preferred)
+    for clip in alternatives:
+        if len(chosen) >= count:
+            break
+        if not any(candidates_overlap(clip, kept) for kept in chosen):
+            chosen.append(clip)
+    return sorted(chosen, key=lambda clip: clip.start)
+
+
+def _fallback_copy(clip: ClipCandidate, style: str) -> ClipCandidate:
+    excerpt = sanitize_social_copy(re.sub(r"\[[^\]]+\]", "", clip.description), style=style)
+    phrase = re.split(r"(?<=[.!?])\s+", excerpt, maxsplit=1)[0]
+    title = shorten(phrase, width=70, placeholder="") or clip.title
+    excerpt = shorten(excerpt, width=280, placeholder="…")
+    topic = sanitize_social_copy(title, style=style, is_hook=True) or "este fragmento"
+    return sanitize_candidate(replace(
+        clip,
+        title=title,
+        titulo_corto=title,
+        hook_visual_pantalla=topic,
+        description=excerpt,
+        descripcion_redes=f"{title}\n{excerpt}\nCuéntame en comentarios qué destacarías sobre «{topic}».",
+        reason="FALLBACK_HEURISTICO: selección por señales de la transcripción. Revisar antes de publicar.",
+    ), style)
+
+
+def select_clips(
+    client: OllamaClient,
+    transcript: Transcript,
+    settings: ClipSettings,
+    *,
+    chunk_chars: int = 12_000,
+    style: str = "auto",
+    min_words: int | None = None,
+    policy: RecoveryPolicy = RecoveryPolicy(),
+    clock: Callable[[], float] = monotonic,
+    sleeper: Callable[[float], None] = sleep,
+) -> SelectionResult:
+    deadline = clock() + policy.seconds
+    blocks = plan_blocks(transcript, chunk_chars, overlap_seconds=min(15.0, settings.max_duration / 2))
+    selection = _Selection(client, transcript, settings, style, sleeper)
+    discovery = RequestBudget(min(deadline, clock() + 15), remaining_requests=6, clock=clock)
+    model_check_started = clock()
+    ready = bool(blocks) and selection.preflight(discovery)
+    model_check_seconds = clock() - model_check_started
+    if ready:
+        per_block = settings if len(blocks) == 1 else replace(settings, clip_count=max(8, settings.clip_count * 2))
+        for index, block in enumerate(blocks):
+            remaining = deadline - clock()
+            if remaining <= 0:
+                selection.failures.extend(blocks[index:])
+                selection.warnings.append("Se agotó el presupuesto temporal de selección Ollama.")
+                break
+            share = remaining / (len(blocks) - index + int(len(blocks) > 1))
+            selection.process(block, per_block, RequestBudget(clock() + share, policy.requests_per_block, clock))
+
+    summary = {}
+    # Deduplicate the overlapping input windows before sending the global prompt.
+    pool = dedupe_candidates(selection.candidates, len(selection.candidates))
+    style_hint = next((item["estilo_aplicado"] for item in selection.summaries
+                       if item["estilo_aplicado"] != "auto"), style)
+    ranked = []
+    if pool and len(selection.summaries) > 1:
+        summary, ranked = selection.rank(pool, RequestBudget(deadline, policy.requests_per_block, clock))
+    elif pool:
+        ranked = dedupe_candidates(pool, settings.clip_count)
+    applied_style = style if style != "auto" else summary.get("estilo_aplicado", style_hint)
+
+    if len(ranked) < settings.clip_count:
+        fallback_settings = replace(settings, clip_count=settings.clip_count * 3)
+        windows = dict.fromkeys(block.core_range for block in selection.failures) if ranked else {}
+        for window in [*windows, None]:
+            # Prefer uncovered ranges when Ollama already found usable candidates.
+            candidates = heuristic_candidates(transcript, fallback_settings, applied_style, window=window)
+            qualified = filter_low_quality_candidates(
+                candidates, transcript, style=applied_style, min_words=min_words, allow_fallback=False,
+            )
+            ranked = _fill(ranked, [_fallback_copy(clip, applied_style) for clip in qualified], settings.clip_count)
+            if len(ranked) >= settings.clip_count:
+                break
+
+    heuristic_count = sum("FALLBACK_HEURISTICO" in clip.reason for clip in ranked)
+    if heuristic_count:
+        selection.warnings.append(
+            f"RESULTADO_DEGRADADO: selección heurística y redacción determinista en {heuristic_count} clip(s)."
+        )
+    if ready and not pool:
+        selection.warnings.append("Ollama no devolvió candidatos válidos en los bloques completados.")
+    if selection.failures:
+        selection.warnings.append(
+            f"RESULTADO_DEGRADADO: {len(selection.failures)} bloque(s) sin respuesta utilizable de Ollama."
+        )
+
+    summaries = [item for item in selection.summaries if item["general"]]
+    if not summary.get("general"):
+        summary = dict(summaries[0]) if summaries else normalize_summary({})
+        summary["temas"] = list(dict.fromkeys(topic for item in summaries for topic in item["temas"]))[:10]
+    if not summary["general"] and ranked:
+        summary["general"] = "Resumen no disponible. Selección de fragmentos con la transcripción disponible."
+    summary["estilo_aplicado"] = applied_style
+    return SelectionResult(summary, ranked, selection.warnings, ready, model_check_seconds)

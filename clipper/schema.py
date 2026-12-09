@@ -287,7 +287,8 @@ def sanitize_candidate(clip: ClipCandidate, style: str = "auto") -> ClipCandidat
 
 
 def filter_low_quality_candidates(candidates: list[ClipCandidate], transcript: Transcript, *,
-                                  style: str = "auto", min_words: int | None = None) -> list[ClipCandidate]:
+                                  style: str = "auto", min_words: int | None = None,
+                                  allow_fallback: bool = True) -> list[ClipCandidate]:
     if min_words is not None and min_words < 1:
         raise ValueError("min_words debe ser positivo")
     accepted = []
@@ -308,7 +309,7 @@ def filter_low_quality_candidates(candidates: list[ClipCandidate], transcript: T
         mic = clip.start < 45 and re.search(r"\b(?:ya está funcionando|me escucho|probando audio|se escucha)\b", text, re.I)
         if len(words) >= minimum and not mic:
             accepted.append(clip)
-    if not accepted and candidates:
+    if allow_fallback and not accepted and candidates:
         best = max(candidates, key=lambda c: (c.score_total, c.score))
         if "FALLBACK_CALIDAD" not in best.reason:
             best.reason += " [FALLBACK_CALIDAD: revisar antes de publicar]"
@@ -398,8 +399,12 @@ def detect_gaming_style(transcript: Transcript, native_vertical: bool) -> bool:
     return dynamic_tags >= 1 and (exclamations >= 2 or short_bursts >= 2 or cues >= 1)
 
 
-def heuristic_candidates(transcript: Transcript, settings: ClipSettings, style: str = "auto") -> list[ClipCandidate]:
-    segments = transcript.segments
+def heuristic_candidates(
+    transcript: Transcript, settings: ClipSettings, style: str = "auto", *,
+    window: tuple[float, float] | None = None,
+) -> list[ClipCandidate]:
+    lower, upper = window if window is not None else (0.0, transcript.total_duration())
+    segments = [segment for segment in transcript.segments if segment.end > lower and segment.start < upper]
     gaming = style == "gaming"
     target = min(settings.max_duration, max(settings.min_duration, 30.0))
     scored: list[tuple[float, int]] = []
@@ -423,8 +428,12 @@ def heuristic_candidates(transcript: Transcript, settings: ClipSettings, style: 
     for _, index in scored:
         if len(chosen) >= settings.clip_count:
             break
-        start = max(0.0, segments[index].start - target / 3)
-        end = min(transcript.total_duration(), start + target)
+        start = max(lower, segments[index].start - target / 3)
+        end = min(upper, start + target)
+        if window is not None:
+            start = max(lower, end - target)
+            if end - start + 1e-6 < settings.min_duration:
+                continue
         overlap = any(not (end <= c.start or start >= c.end) for c in chosen)
         if overlap:
             continue
@@ -1111,17 +1120,18 @@ def _hashtags(tags: list[str]) -> str:
     return " ".join(f"#{tag}" for tag in tags)
 
 
+def candidates_overlap(first: ClipCandidate, second: ClipCandidate) -> bool:
+    overlap = min(first.end, second.end) - max(first.start, second.start)
+    return overlap > 0.5 * min(first.end - first.start, second.end - second.start)
+
+
 def dedupe_candidates(candidates: list[ClipCandidate], limit: int) -> list[ClipCandidate]:
     chosen: list[ClipCandidate] = []
     for candidate in sorted(
         candidates,
         key=lambda item: (-(item.score_total or item.score * 100), item.start),
     ):
-        if any(
-            min(candidate.end, other.end) - max(candidate.start, other.start)
-            > 0.5 * min(candidate.end - candidate.start, other.end - other.start)
-            for other in chosen
-        ):
+        if any(candidates_overlap(candidate, other) for other in chosen):
             continue
         chosen.append(candidate)
     return sorted(chosen[:limit], key=lambda item: item.start)
