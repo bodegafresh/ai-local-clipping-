@@ -6,7 +6,7 @@ import http.client
 import json
 import math
 import socket
-from threading import TIMEOUT_MAX, Event, Lock, Thread
+from threading import TIMEOUT_MAX, Event, Lock, Thread, local
 from time import monotonic
 from typing import Any, Callable, Mapping
 from urllib.parse import urlsplit
@@ -91,6 +91,7 @@ class InferenceProfile:
     temperature: float = 0.2
     repeat_penalty: float = 1.1
     thinking: str = "auto"
+    seed: int | None = None
 
     def __post_init__(self) -> None:
         for name in ("timeout", "temperature", "repeat_penalty"):
@@ -108,13 +109,19 @@ class InferenceProfile:
         if self.thinking not in ("auto", "require-off", "model-default"):
             raise ValueError("thinking debe ser auto, require-off o model-default")
 
+        if self.seed is not None and (type(self.seed) is not int or not 0 <= self.seed <= 2**31 - 1):
+            raise ValueError("seed debe ser un entero de 0 a 2147483647")
+
     def options(self) -> dict[str, int | float]:
-        return {
+        settings = {
             "num_ctx": self.num_ctx,
             "num_predict": self.num_predict,
             "temperature": self.temperature,
             "repeat_penalty": self.repeat_penalty,
         }
+        if self.seed is not None:
+            settings["seed"] = self.seed
+        return settings
 
 
 INFERENCE_DEFAULTS = {
@@ -131,6 +138,7 @@ PROFILE_FIELDS = {
     "temperature": float,
     "repeat_penalty": float,
     "thinking": str,
+    "seed": int,
 }
 
 
@@ -227,6 +235,11 @@ class InferenceMetrics:
     prompt_seconds: float | None
     output_tokens: int | None
     generation_seconds: float | None
+    request_bytes: int | None = None
+    response_bytes: int | None = None
+    response_limit_bytes: int | None = None
+    keep_alive: str | None = None
+    effective_timeout_seconds: float | None = None
 
     @property
     def tokens_per_second(self) -> float | None:
@@ -361,6 +374,14 @@ def _schema_unsupported(status: int, body: bytes) -> bool:
     )
 
 
+@dataclass
+class Transfer:
+    response_limit_bytes: int
+    request_bytes: int | None = None
+    response_bytes: int | None = None
+    http_status: int | None = None
+
+
 class OllamaTransport:
     def __init__(self, host: str) -> None:
         try:
@@ -368,12 +389,19 @@ class OllamaTransport:
             self.port = self.url.port
         except ValueError as exc:
             raise InferenceError(InferenceErrorKind.CONFIGURATION, "URL o puerto de Ollama inválidos") from exc
+        self._receipts = local()
         if self.url.scheme not in ("http", "https") or not self.url.hostname:
             raise InferenceError(InferenceErrorKind.CONFIGURATION, "URL de Ollama inválida")
+
+    @property
+    def last_transfer(self) -> Transfer | None:
+        return getattr(self._receipts, "last", None)
 
     def request(
         self, endpoint: str, payload: dict[str, Any] | None, deadline: float, limit: int
     ) -> dict[str, Any]:
+        receipt = Transfer(limit)
+        self._receipts.last = receipt
         if monotonic() >= deadline:
             raise _timeout()
         data = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -412,15 +440,20 @@ class OllamaTransport:
                 if data is not None:
                     headers["Content-Type"] = "application/json"
                 connection.request("GET" if data is None else "POST", path, data, headers)
+                receipt.request_bytes = len(data) if data is not None else 0
                 with connection.getresponse() as response:
+                    receipt.http_status = response.status
                     if not 200 <= response.status < 300:
+                        receipt.response_limit_bytes = ERROR_BYTES
                         detail = response.read(ERROR_BYTES)
+                        receipt.response_bytes = len(detail)
                         kind = _http_error_kind(response.status, detail)
                         raise InferenceError(kind, f"Ollama devolvió HTTP {response.status}", http_status=response.status)
                     if response.length is not None and response.length > limit:
                         raise InferenceError(InferenceErrorKind.OUTPUT_BUDGET, "Respuesta Ollama demasiado grande")
                     expected_size = response.length
                     raw = response.read(limit + 1)
+                    receipt.response_bytes = len(raw)
                     if len(raw) > limit:
                         raise InferenceError(InferenceErrorKind.OUTPUT_BUDGET, "Respuesta Ollama demasiado grande")
                     if expected_size is not None and len(raw) != expected_size:
@@ -430,7 +463,8 @@ class OllamaTransport:
                 result = exc
             except TimeoutError:
                 result = _timeout()
-            except http.client.IncompleteRead:
+            except http.client.IncompleteRead as exc:
+                receipt.response_bytes = len(exc.partial)
                 result = InferenceError(InferenceErrorKind.INCOMPLETE, "Cuerpo HTTP incompleto de Ollama")
             except (OSError, http.client.HTTPException):
                 result = InferenceError(InferenceErrorKind.CONNECTION, "No se completó la conexión HTTP con Ollama")

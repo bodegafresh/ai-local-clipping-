@@ -9,6 +9,7 @@ from time import monotonic
 from .checkpoints import Checkpoints, fingerprint
 from .inference import InferenceError, RequestBudget
 from .ollama import OllamaClient, SOCIAL_RULES
+from .telemetry import inference_scope
 from .schema import ClipCandidate, Transcript, sanitize_candidate, sanitize_social_copy
 
 EDITORIAL_SYSTEM = (
@@ -122,10 +123,13 @@ def apply_editorial(
         if copy is None and enabled and source:
             if budget.available():
                 try:
-                    raw = client.generate(
-                        json.dumps({"style": style, "extract": source}, ensure_ascii=False),
-                        role="editorial", system=EDITORIAL_SYSTEM, response_format=EDITORIAL_FORMAT, budget=budget,
-                    )
+                    with inference_scope("clip", index):
+                        if client.telemetry is not None:
+                            print(f"Ollama editorial: clip {index}/{len(candidates)}")
+                        raw = client.generate(
+                            json.dumps({"style": style, "extract": source}, ensure_ascii=False),
+                            role="editorial", system=EDITORIAL_SYSTEM, response_format=EDITORIAL_FORMAT, budget=budget,
+                        )
                     copy = EditorialCopy.from_response(raw, source, style)
                     if identity is not None:
                         cache.put("editorial", key, asdict(copy))
@@ -135,5 +139,7 @@ def apply_editorial(
             else:
                 warnings.append("RESULTADO_DEGRADADO: presupuesto editorial agotado. Se usó copy local.")
                 enabled = False
+        if copy is None and client.telemetry is not None:
+            client.telemetry.event("fallback", "editorial", reason="editorial", unit=("clip", str(index)))
         edited.append((copy or EditorialCopy.fallback(source, style)).apply(clip, style))
     return edited

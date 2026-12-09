@@ -13,6 +13,7 @@ from typing import Any
 from uuid import uuid4
 
 from .schema import ClipError
+from .telemetry import RunTelemetry
 
 SCHEMA_VERSION = 1
 DEPENDENCIES = {
@@ -125,6 +126,7 @@ class Checkpoints:
         # Editorial affects the hook and title burned into the render. An explicit
         # editorial force lets the render validate the new inputs by hash.
         self.events: list[dict[str, str]] = []
+        self.telemetry: RunTelemetry | None = None
         self.warnings: list[str] = []
         self.source: str | None = None
         self.video_sha: str | None = None
@@ -141,6 +143,8 @@ class Checkpoints:
 
     def get(self, stage: str, inputs: Any) -> Any | None:
         if not self.enabled(stage) or stage in self.forced:
+            if self.telemetry is not None:
+                self.telemetry.event("cache", stage, reason="forced" if stage in self.forced else "bypassed")
             return None
         key = fingerprint(inputs)
         path = self._path(stage, key)
@@ -153,11 +157,17 @@ class Checkpoints:
             ):
                 raise ValueError("checkpoint inválido")
         except FileNotFoundError:
+            if self.telemetry is not None:
+                self.telemetry.event("cache", stage, reason="miss")
             return None
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             with self._mutex:
                 self.warnings.append(f"Se ignoró un checkpoint inválido de {stage} ({key[:8]}).")
+            if self.telemetry is not None:
+                self.telemetry.event("cache", stage, reason="corrupt")
             return None
+        if self.telemetry is not None:
+            self.telemetry.event("cache", stage, reason="hit")
         self._record(stage, key, "read")
         return entry["payload"]
 
@@ -177,6 +187,8 @@ class Checkpoints:
             with self._mutex:
                 self.warnings.append(f"No se pudo guardar el checkpoint de {stage}: {exc}")
             return
+        if self.telemetry is not None:
+            self.telemetry.event("cache", stage, reason="write")
         self._record(stage, key, "written")
 
     def _record(self, stage: str, key: str, operation: str) -> None:

@@ -13,6 +13,7 @@ from typing import Any, Callable
 from .checkpoints import Checkpoints, fingerprint
 from .inference import InferenceError, InferenceErrorKind, RequestBudget
 from .ollama import OllamaClient, _resolve_style, chunk_transcript, style_prompt
+from .telemetry import RunTelemetry, inference_scope
 from .schema import (
     ClipCandidate,
     ClipSettings,
@@ -248,6 +249,7 @@ def _error_label(error: InferenceError) -> str:
 
 def _block_selection(
     raw: dict[str, Any], block: TranscriptBlock, transcript: Transcript, settings: ClipSettings, style: str,
+    telemetry: RunTelemetry | None = None,
 ) -> tuple[dict[str, Any], list[ClipCandidate]]:
     clips = []
     for item in raw.get("clips", []):
@@ -261,6 +263,8 @@ def _block_selection(
             if any(segment.start < end and segment.end > start for segment in block.segments):
                 score = item.get("score")
                 if type(score) not in (int, float) or not 0 <= score <= 1:
+                    if telemetry is not None:
+                        telemetry.event("candidate_rejected", "selector", reason="invalid_score", unit=("block", block.id))
                     continue
                 evidence = str(item.get("evidencia", ""))[:240].strip()
                 actual = transcript.text_for_range(start, end)
@@ -268,6 +272,9 @@ def _block_selection(
                     evidence = ""
                 clips.append({"inicio": start, "fin": end, "score": score, "score_total": round(score * 100, 1),
                               "razon": item["razon"][:200], "evidencia_acustica_visual": evidence})
+                continue
+        if telemetry is not None:
+            telemetry.event("candidate_rejected", "selector", reason="outside_block", unit=("block", block.id))
     bounded = replace(transcript, duration=block.end)
     summary, candidates = normalize_selection({**raw, "clips": clips}, bounded, settings, style=style)
     summary["estilo_aplicado"] = _resolve_style(raw, style)
@@ -286,6 +293,7 @@ class _Selection:
         self.style = style
         self.sleeper = sleeper
         self.cache = cache
+        self.telemetry = client.telemetry
         self.warnings: list[str] = []
         self.failures: list[TranscriptBlock] = []
         self.summaries: list[dict[str, Any]] = []
@@ -303,6 +311,8 @@ class _Selection:
                 retry = action is RecoveryAction.RETRY or (action is RecoveryAction.REPAIR and attempt == 0)
                 if retry and attempt < 2 and _retry_pause(budget, attempt, self.sleeper):
                     self.warnings.append(f"Ollama, verificación del modelo: reintento por {_error_label(exc)}.")
+                    if self.telemetry is not None:
+                        self.telemetry.event("retry", "discovery", reason=exc.kind.value)
                     continue
                 self.warnings.append(f"Ollama no disponible para selección ({_error_label(exc)}): {exc}.")
                 return False
@@ -331,16 +341,23 @@ class _Selection:
         }
 
     def process(self, block: TranscriptBlock, settings: ClipSettings, budget: RequestBudget, depth: int = 0) -> None:
-        cached = self.load_block(block, settings)
+        unit = ("block", block.id)
+        if self.telemetry is not None:
+            self.telemetry.event("block_started", "selection", unit=unit)
+        with inference_scope(*unit):
+            cached = self.load_block(block, settings)
         if cached is not None:
             summary, candidates = cached
             self.summaries.append(summary)
             self.candidates.extend(candidates)
             print(f"Checkpoint de selección reutilizado para bloque {block.id}")
+            if self.telemetry is not None:
+                self.telemetry.event("block_complete", "selection", reason="hit", unit=unit)
             return
         repair = False
         error_label = "presupuesto agotado"
         attempt = 0
+        reason = "bounded_time"
         while budget.available():
             available = budget.deadline - budget.clock()
             reserve = budget.remaining_requests is not None and budget.remaining_requests > 1
@@ -351,13 +368,19 @@ class _Selection:
             if repair:
                 prompt = "Devuelve solo un objeto JSON completo con todas las claves requeridas.\n" + prompt
             try:
-                raw = self.client.generate(
-                    prompt, budget=budget, attempt_timeout=timeout,
-                    system=SELECTOR_SYSTEM, response_format=SELECTOR_FORMAT,
-                )
-                summary, candidates = _block_selection(raw, block, piece, current, self.style)
+                if self.telemetry is not None:
+                    print(f"Ollama selección: bloque {block.id}, intento {attempt + 1} ({timeout:.1f}s disponibles)")
+                with inference_scope(*unit):
+                    raw = self.client.generate(
+                        prompt, budget=budget, attempt_timeout=timeout,
+                        system=SELECTOR_SYSTEM, response_format=SELECTOR_FORMAT,
+                    )
+                summary, candidates = _block_selection(raw, block, piece, current, self.style, self.telemetry)
                 self.summaries.append(summary)
                 self.candidates.extend(candidates)
+                if self.telemetry is not None:
+                    self.telemetry.event("block_complete", "selection", unit=unit)
+                    self.telemetry.event("candidate_selected", "selector", count=len(candidates), unit=unit)
                 identity = self.client.cache_identity("selector") if self.cache is not None else None
                 if identity is not None:
                     self.cache.put("selection", self.block_key(block, settings, identity), {
@@ -366,6 +389,7 @@ class _Selection:
                 return
             except InferenceError as exc:
                 error_label = _error_label(exc)
+                reason = exc.kind.value
                 action = recovery_action(exc)
                 if action is RecoveryAction.PERMANENT:
                     raise
@@ -376,6 +400,8 @@ class _Selection:
                     children = block.split()
                     if children is not None and budget.available():
                         self.warnings.append(f"Bloque {block.id} subdividido por {error_label}.")
+                        if self.telemetry is not None:
+                            self.telemetry.event("block_split", "selection", reason=exc.kind.value, unit=unit)
                         left_slots = slots // 2
                         left_deadline = (budget.clock() + budget.deadline) / 2
                         self.process(children[0], current, RequestBudget(left_deadline, left_slots, budget.clock), depth + 1)
@@ -389,8 +415,12 @@ class _Selection:
                 repair |= action is RecoveryAction.REPAIR
                 attempt += 1
                 self.warnings.append(f"Bloque {block.id}: reintento {attempt} por {error_label}.")
+                if self.telemetry is not None:
+                    self.telemetry.event("retry", "selection", reason=exc.kind.value, unit=unit)
 
         self.failures.append(block)
+        if self.telemetry is not None:
+            self.telemetry.event("block_failed", "selection", reason=reason, unit=unit)
         start, end = block.core_range
         self.warnings.append(f"Bloque {block.id} ({start:.1f}–{end:.1f}s) sin selección Ollama por {error_label}.")
 
@@ -407,12 +437,18 @@ def _fill(preferred: list[ClipCandidate], alternatives: list[ClipCandidate], cou
 
 def reconcile_visual(
     refined: list[ClipCandidate], selection: SelectionResult, transcript: Transcript, settings: ClipSettings,
-    *, style: str, min_words: int | None,
+    *, style: str, min_words: int | None, telemetry: RunTelemetry | None = None,
 ) -> list[ClipCandidate]:
+    def reject(reason: str) -> None:
+        if telemetry is not None:
+            telemetry.event("candidate_rejected", "visual_validation", reason=reason)
+
     def qualified(candidates: list[ClipCandidate]) -> list[ClipCandidate]:
         in_bounds = [clip for clip in candidates if 0 <= clip.start < clip.end <= transcript.total_duration()
                      and max(2, settings.min_duration * 0.6) <= clip.end - clip.start <= settings.max_duration + 1e-6]
-        return filter_low_quality_candidates(in_bounds, transcript, style=style, min_words=min_words, allow_fallback=False)
+        return filter_low_quality_candidates(
+            in_bounds, transcript, style=style, min_words=min_words, allow_fallback=False, on_reject=reject,
+        )
 
     preferred = dedupe_candidates(qualified(refined), settings.clip_count)
     backups = qualified([*selection.candidates, *selection.alternates])
@@ -437,6 +473,8 @@ def select_clips(
     deadline = clock() + policy.seconds
     blocks = plan_blocks(transcript, chunk_chars, overlap_seconds=min(15.0, settings.max_duration / 2))
     selection = _Selection(client, transcript, settings, style, sleeper, cache)
+    if client.telemetry is not None:
+        client.telemetry.event("block_planned", "selection", count=len(blocks))
     discovery = RequestBudget(min(deadline, clock() + 15), remaining_requests=6, clock=clock)
     model_check_started = clock()
     ready = bool(blocks) and selection.preflight(discovery)
@@ -447,6 +485,9 @@ def select_clips(
             remaining = deadline - clock()
             if remaining <= 0:
                 selection.failures.extend(blocks[index:])
+                if client.telemetry is not None:
+                    client.telemetry.event("block_failed", "selection", reason="bounded_time",
+                                           count=len(blocks) - index)
                 selection.warnings.append("Se agotó el presupuesto temporal de selección Ollama.")
                 break
             share = remaining / (len(blocks) - index)
@@ -469,11 +510,18 @@ def select_clips(
             print("Checkpoint de ranking reutilizado")
         except (ValueError, TypeError):
             pass
+    def reject(reason: str) -> None:
+        if client.telemetry is not None:
+            client.telemetry.event("candidate_rejected", "ranking", reason=reason)
+
     if pool is None:
         qualified = filter_low_quality_candidates(
             selection.candidates, transcript, style=applied_style, min_words=min_words, allow_fallback=False,
+            on_reject=reject,
         )
         pool = dedupe_candidates(qualified, len(qualified))
+        if client.telemetry is not None and len(pool) < len(qualified):
+            client.telemetry.event("candidate_rejected", "ranking", reason="deduplicated", count=len(qualified)-len(pool))
         if ranking_key is not None and not selection.failures:
             cache.put("ranking", ranking_key, [asdict(clip) for clip in pool])
     ranked = dedupe_candidates(pool, settings.clip_count)
@@ -496,6 +544,8 @@ def select_clips(
 
     heuristic_count = sum("FALLBACK_HEURISTICO" in clip.reason for clip in ranked)
     if heuristic_count:
+        if client.telemetry is not None:
+            client.telemetry.event("fallback", "selection", reason="heuristic", count=heuristic_count)
         selection.warnings.append(
             f"RESULTADO_DEGRADADO: selección heurística en {heuristic_count} clip(s)."
         )
@@ -516,4 +566,6 @@ def select_clips(
     if not summary["general"] and ranked:
         summary["general"] = "Resumen no disponible. Selección de fragmentos con la transcripción disponible."
     summary["estilo_aplicado"] = applied_style
+    if client.telemetry is not None:
+        client.telemetry.event("candidate_selected", "ranking", count=len(ranked))
     return SelectionResult(summary, ranked, selection.warnings, ready, model_check_seconds, pool)

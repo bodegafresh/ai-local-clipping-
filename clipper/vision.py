@@ -16,6 +16,7 @@ from .framing import load_face_cascade
 from .inference import InferenceError, InferenceErrorKind, RequestBudget
 from .media import run
 from .ollama import OllamaClient
+from .telemetry import inference_scope
 from .schema import ClipCandidate, ClipError, ClipSettings, Transcript
 
 VISION_HINTS = ("qwen3-vl", "qwen2-vl", "minicpm-v", "llava", "vision", "vl")
@@ -405,15 +406,23 @@ def refine_candidates(
         try:
             try:
                 selected_images = images[::2][:2] if compact else images
-                result = client.chat_with_images(model, prompt, selected_images, **request_options)
+                with inference_scope("clip", index):
+                    if client.telemetry is not None:
+                        print(f"Ollama visión: clip {index}/{min(8, len(candidates))}")
+                    result = client.chat_with_images(model, prompt, selected_images, **request_options)
             except InferenceError as exc:
                 if compact or exc.kind not in size_errors or len(images) < 2:
                     raise
                 compact = True
                 if warnings is not None:
                     warnings.append(f"Visión Ollama en clip_{index:02d}: {exc}. Se reintenta con menos fotogramas.")
-                result = client.chat_with_images(model, prompt, images[::2][:2], **request_options)
+                with inference_scope("clip", index):
+                    if client.telemetry is not None:
+                        client.telemetry.event("retry", "vision", reason=exc.kind.value)
+                    result = client.chat_with_images(model, prompt, images[::2][:2], **request_options)
         except ClipError as exc:
+            if client.telemetry is not None:
+                client.telemetry.event("fallback", "vision", reason="visual", unit=("clip", str(index)))
             if warnings is not None:
                 warnings.append(f"RESULTADO_DEGRADADO: verificación visual falló en clip_{index:02d}: {exc}")
             if isinstance(exc, InferenceError) and exc.kind in size_errors:

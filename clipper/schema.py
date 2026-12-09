@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 
@@ -295,7 +295,8 @@ def sanitize_candidate(clip: ClipCandidate, style: str = "auto") -> ClipCandidat
 
 def filter_low_quality_candidates(candidates: list[ClipCandidate], transcript: Transcript, *,
                                   style: str = "auto", min_words: int | None = None,
-                                  allow_fallback: bool = True) -> list[ClipCandidate]:
+                                  allow_fallback: bool = True,
+                                  on_reject: Callable[[str], None] | None = None) -> list[ClipCandidate]:
     if min_words is not None and min_words < 1:
         raise ValueError("min_words debe ser positivo")
     accepted = []
@@ -316,6 +317,8 @@ def filter_low_quality_candidates(candidates: list[ClipCandidate], transcript: T
         mic = clip.start < 45 and re.search(r"\b(?:ya está funcionando|me escucho|probando audio|se escucha)\b", text, re.I)
         if len(words) >= minimum and not mic:
             accepted.append(clip)
+        elif on_reject is not None:
+            on_reject("mic_check" if mic else "low_word_count")
     if allow_fallback and not accepted and candidates:
         best = max(candidates, key=lambda c: (c.score_total, c.score))
         if "FALLBACK_CALIDAD" not in best.reason:
