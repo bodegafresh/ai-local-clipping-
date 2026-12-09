@@ -12,11 +12,13 @@ from typing import Any, Callable
 
 from .checkpoints import Checkpoints, fingerprint
 from .inference import InferenceError, InferenceErrorKind, RequestBudget
-from .ollama import OllamaClient, _resolve_style, chunk_transcript, style_prompt
+from .ollama import OllamaClient, _resolve_style, chunk_transcript, selection_duration_guidance, style_prompt
 from .telemetry import RunTelemetry, inference_scope
 from .schema import (
     ClipCandidate,
     ClipSettings,
+    SENTENCE_MAX_OVERRUN,
+    SENTENCE_MIN_UNDERRUN,
     Segment,
     Transcript,
     candidates_overlap,
@@ -67,6 +69,7 @@ def _selector_prompt(block: TranscriptBlock, settings: ClipSettings, style: str,
         f"Selecciona hasta {settings.clip_count} clips de {settings.min_duration:g} a {settings.max_duration:g} segundos. "
         f"Intervalo de este bloque: {block.start:.3f} a {block.end:.3f} segundos absolutos. "
         f"Idioma: {language or 'auto'}. Perfil: {style}. {style_prompt(style)}\n"
+        f"{selection_duration_guidance(settings)}\n"
         "Para cada clip devuelve inicio, fin, score entre 0 y 1, razon en una frase "
         "y evidencia como cita literal breve del tramo si está disponible. "
         "Incluye un resumen de una frase y temas breves. Devuelve clips vacío si no hay candidatos válidos.\n"
@@ -281,11 +284,10 @@ def _block_selection(
                 continue
         if telemetry is not None:
             telemetry.event("candidate_rejected", "selector", reason="outside_block", unit=("block", block.id))
-    bounded = replace(transcript, duration=block.end)
-    summary, candidates = normalize_selection({**raw, "clips": clips}, bounded, settings, style=style)
+    # A valid proposal can end inside a sentence that continues in the next block.
+    summary, candidates = normalize_selection({**raw, "clips": clips}, transcript, settings, style=style)
     summary["estilo_aplicado"] = _resolve_style(raw, style)
-    return summary, [clip for clip in candidates if block.start - 1e-6 <= clip.start
-                     and clip.end <= block.end + 1e-6 and clip.end > clip.start]
+    return summary, candidates
 
 
 class _Selection:
@@ -299,6 +301,7 @@ class _Selection:
         self.style = style
         self.sleeper = sleeper
         self.cache = cache
+        self.transcript_key = fingerprint(asdict(transcript)) if cache is not None and cache.root is not None else None
         self.telemetry = client.telemetry
         self.warnings: list[str] = []
         self.failures: list[TranscriptBlock] = []
@@ -342,9 +345,9 @@ class _Selection:
 
     def block_key(self, block: TranscriptBlock, settings: ClipSettings, identity: dict[str, Any]) -> dict[str, Any]:
         return {
-            "version": 2, "model": identity, "style": self.style, "settings": asdict(settings),
+            "version": 3, "model": identity, "style": self.style, "settings": asdict(settings),
             "source": self.cache.video_sha,
-            "duration": self.transcript.duration, "language": self.transcript.language, "block": asdict(block),
+            "transcript": self.transcript_key, "block": asdict(block),
         }
 
     def process(self, block: TranscriptBlock, settings: ClipSettings, budget: RequestBudget, depth: int = 0) -> None:
@@ -457,8 +460,11 @@ def reconcile_visual(
             telemetry.event("candidate_rejected", "visual_validation", reason=reason)
 
     def qualified(candidates: list[ClipCandidate]) -> list[ClipCandidate]:
-        in_bounds = [clip for clip in candidates if 0 <= clip.start < clip.end <= transcript.total_duration()
-                     and max(2, settings.min_duration * 0.6) <= clip.end - clip.start <= settings.max_duration + 1e-6]
+        minimum = max(1.0, settings.min_duration - SENTENCE_MIN_UNDERRUN) - 1e-6
+        maximum = settings.max_duration + SENTENCE_MAX_OVERRUN + 1e-6
+        duration = transcript.total_duration()
+        in_bounds = [clip for clip in candidates if 0 <= clip.start < clip.end <= duration
+                     and minimum <= clip.end - clip.start <= maximum]
         return filter_low_quality_candidates(
             in_bounds, transcript, style=style, min_words=min_words, allow_fallback=False, on_reject=reject,
         )

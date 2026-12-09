@@ -137,6 +137,104 @@ class Transcript:
         return max(segment.end for segment in self.segments)
 
 
+SENTENCE_MAX_OVERRUN = 4.0
+SENTENCE_MIN_UNDERRUN = 2.0
+_SENTENCE_PRE_ROLL = 0.15
+_SENTENCE_TAIL = 0.35
+_TIMESTAMP_EPSILON = 1e-6
+
+
+@dataclass
+class _SentenceBoundaries:
+    # Each opening carries the end of the preceding speech, so pre-roll stays in silence.
+    openings: list[tuple[float, float]]
+    closings: list[tuple[float, float]]
+
+    @classmethod
+    def from_transcript(cls, transcript: Transcript) -> _SentenceBoundaries:
+        spans: list[tuple[float, float, bool]] = []
+        for segment in transcript.segments:
+            text = _display_text(segment.text)
+            words = [word for word in segment.words if word.start < word.end and _display_text(word.text)]
+            if words:
+                spans.extend(
+                    (word.start, word.end,
+                     _strong_pause_token(_display_text(word.text))
+                     or (index == len(words) - 1 and _strong_pause_token(text)))
+                    for index, word in enumerate(words)
+                )
+            elif text and segment.start < segment.end:
+                # Segment-only transcripts provide no safe boundary inside a segment.
+                spans.append((segment.start, segment.end, _strong_pause_token(text)))
+
+        spans.sort(key=lambda span: span[0])
+        openings: list[tuple[float, float]] = []
+        closings: list[tuple[float, float]] = []
+        previous_end = 0.0
+        previous_closed = False
+        for index, (onset, offset, punctuated) in enumerate(spans):
+            if onset >= previous_end and (
+                index == 0 or previous_closed or onset - previous_end >= 0.40 - _TIMESTAMP_EPSILON
+            ):
+                openings.append((onset, previous_end))
+            speech_end = max(offset, previous_end)
+            next_onset = spans[index + 1][0] if index + 1 < len(spans) else float("inf")
+            previous_closed = punctuated and offset == speech_end
+            if next_onset >= speech_end and (
+                previous_closed or next_onset - speech_end >= 0.45 - _TIMESTAMP_EPSILON
+            ):
+                closings.append((speech_end, next_onset))
+            previous_end = speech_end
+        return cls(openings, closings)
+
+    def snap(
+        self, start: float, end: float, *, min_duration: float, max_duration: float, video_duration: float,
+    ) -> tuple[float, float]:
+        start = max(0.0, min(start, video_duration))
+        end = min(end, video_duration)
+        earlier = None
+        upcoming = None
+        for onset, previous_end in self.openings:
+            if onset >= end:
+                break
+            padded_start = max(previous_end, onset - _SENTENCE_PRE_ROLL)
+            if padded_start <= start + _TIMESTAMP_EPSILON:
+                earlier = onset, padded_start
+            else:
+                upcoming = onset, padded_start
+                if previous_end <= start:  # The proposal starts in silence.
+                    earlier = None
+                break
+        opening = earlier if earlier and start - earlier[0] <= 4.0 + _TIMESTAMP_EPSILON else upcoming
+        if opening is None:
+            return start, start
+
+        onset, clip_start = opening
+        ceiling = min(video_duration, clip_start + max_duration + SENTENCE_MAX_OVERRUN)
+        floor = clip_start + max(1.0, min_duration - SENTENCE_MIN_UNDERRUN)
+        fallback = clip_start
+        for offset, next_onset in self.closings:
+            if offset <= onset:
+                continue
+            if offset > ceiling:
+                break
+            clip_end = min(offset + _SENTENCE_TAIL, next_onset, ceiling)
+            if clip_end + _TIMESTAMP_EPSILON >= floor:
+                fallback = clip_end
+            if next_onset + _TIMESTAMP_EPSILON >= end and clip_end + _TIMESTAMP_EPSILON >= clip_start + min_duration:
+                return clip_start, clip_end
+        return clip_start, fallback
+
+
+def snap_clip_to_sentence_boundaries(
+    start: float, end: float, transcript: Transcript, *, min_duration: float, max_duration: float, video_duration: float,
+) -> tuple[float, float]:
+    """Return a complete spoken range, or an empty range when no safe cut fits."""
+    return _SentenceBoundaries.from_transcript(transcript).snap(
+        start, end, min_duration=min_duration, max_duration=max_duration, video_duration=video_duration,
+    )
+
+
 @dataclass
 class ClipCandidate:
     start: float
@@ -372,6 +470,7 @@ def normalize_selection(
 ) -> tuple[dict[str, Any], list[ClipCandidate]]:
     summary = normalize_summary(raw.get("resumen", raw.get("summary", {})))
     duration = transcript.total_duration()
+    boundaries = _SentenceBoundaries.from_transcript(transcript)
     raw_clips = raw.get("clips", [])
     if not isinstance(raw_clips, list):
         raw_clips = []
@@ -383,17 +482,11 @@ def normalize_selection(
         end = _as_optional_float(item.get("fin", item.get("end")))
         if start is None or end is None or end <= start:
             continue
-        start, end = transcript.snap_range(start, end)
-        if end - start > settings.max_duration:
-            end = start + settings.max_duration
-        if end - start < settings.min_duration:
-            extended_end = min(duration, start + settings.min_duration)
-            start = max(0.0, extended_end - settings.min_duration)
-            end = min(duration, start + settings.min_duration)
-        if end - start < max(2.0, settings.min_duration * 0.6):
+        start, end = boundaries.snap(
+            start, end, min_duration=settings.min_duration, max_duration=settings.max_duration, video_duration=duration,
+        )
+        if end <= start:
             continue
-        start = max(0.0, min(start, duration - 1.0))
-        end = min(duration, max(end, start + 1.0))
         tags = item.get("tags", [])
         if isinstance(tags, str):
             tags = [tag.strip() for tag in re.split(r"[,;]", tags) if tag.strip()]
@@ -455,7 +548,8 @@ def heuristic_candidates(
     lower, upper = window if window is not None else (0.0, transcript.total_duration())
     segments = [segment for segment in transcript.segments if segment.end > lower and segment.start < upper]
     gaming = style == "gaming"
-    target = min(settings.max_duration, max(settings.min_duration, 30.0))
+    target = min(settings.max_duration, max(settings.min_duration, 32.0))
+    boundaries = _SentenceBoundaries.from_transcript(transcript)
     scored: list[tuple[float, int]] = []
     for index, segment in enumerate(segments):
         text = segment.text
@@ -481,8 +575,12 @@ def heuristic_candidates(
         end = min(upper, start + target)
         if window is not None:
             start = max(lower, end - target)
-            if end - start + 1e-6 < settings.min_duration:
-                continue
+        start, end = boundaries.snap(
+            start, end, min_duration=settings.min_duration, max_duration=settings.max_duration,
+            video_duration=transcript.total_duration(),
+        )
+        if end <= start or (window is not None and (start < lower - _SENTENCE_PRE_ROLL or end > upper + _SENTENCE_TAIL)):
+            continue
         overlap = any(not (end <= c.start or start >= c.end) for c in chosen)
         if overlap:
             continue

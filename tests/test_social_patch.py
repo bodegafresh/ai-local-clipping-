@@ -5,8 +5,6 @@ import unittest
 from unittest.mock import Mock, patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from clipper.schema import (ass_from_transcript, ClipCandidate, Transcript, Segment, ClipSettings, sanitize_social_copy,
-    sanitize_candidate, filter_low_quality_candidates, clip_metadata, build_output, write_clip_text)
 import cv2
 import numpy as np
 
@@ -14,6 +12,13 @@ from clipper.cli import _render_one_clip, build_parser
 from clipper.editorial import EditorialCopy
 from clipper.framing import find_speaker_crop
 from clipper.media import build_video_filter_complex, write_ass
+from clipper.ollama import selection_prompt
+from clipper.schema import (
+    ClipCandidate, ClipSettings, Segment, Transcript, Word, ass_from_transcript, build_output,
+    clip_metadata, filter_low_quality_candidates, heuristic_candidates, normalize_selection,
+    sanitize_candidate, sanitize_social_copy, snap_clip_to_sentence_boundaries, write_clip_text,
+)
+from clipper.selection import SelectionResult, TranscriptBlock, _selector_prompt, reconcile_visual
 from clipper.vision import DiagramLayout, detect_layout_cv
 
 
@@ -123,6 +128,90 @@ class SocialPatchTests(unittest.TestCase):
                 self.assertEqual("dinero" in clip.hashtags, "dinero" in expected)
                 self.assertRegex(clip.descripcion_redes.splitlines()[-1], r"¿[^¿?]+\?")
                 self.assertNotIn("Comienza", clip.descripcion_redes)
+
+
+class SentenceBoundaryTests(unittest.TestCase):
+    def sentence(self, start, end, last_word):
+        onsets = np.arange(start, end, 0.5)
+        words = [Word(float(onset), min(end, float(onset) + 0.43), "contenido") for onset in onsets]
+        words[-1] = Word(words[-1].start, end, last_word)
+        return Segment(start, end, " ".join(word.text for word in words), words)
+
+    def snap(self, transcript, start, end, minimum=25, maximum=55, video_duration=None):
+        return snap_clip_to_sentence_boundaries(
+            start, end, transcript, min_duration=minimum, max_duration=maximum,
+            video_duration=transcript.total_duration() if video_duration is None else video_duration,
+        )
+
+    def test_word_start_padding_and_punctuation_close_with_tail(self):
+        transcript = Transcript([
+            self.sentence(0.5, 5.0, "previo."),
+            self.sentence(5.2, 33.4, "resultado."),
+            self.sentence(34.1, 42, "siguiente."),
+        ])
+        start, end = self.snap(transcript, 6.3, 30.9)
+        self.assertAlmostEqual(start, 5.05)
+        self.assertAlmostEqual(end, 33.75)
+        self.assertEqual(self.snap(transcript, start, end), (start, end))
+        self.assertFalse(any(word.start < edge < word.end for edge in (start, end) for word in transcript.words()))
+
+    def test_pause_closes_unpunctuated_sentence_and_caps_tail(self):
+        transcript = Transcript([
+            self.sentence(0.2, 30.05, "resultado"),
+            self.sentence(30.50, 40.05, "ahora."),
+            self.sentence(40.17, 45, "después."),
+        ])
+        self.assertAlmostEqual(self.snap(transcript, 1, 28)[1], 30.40)
+        self.assertAlmostEqual(self.snap(transcript, 1, 38)[1], 40.17)
+
+    def test_overrun_finishes_sentence_and_is_accepted_after_visual_reconciliation(self):
+        transcript = Transcript([self.sentence(0, 57.5, "cierre.")], duration=60)
+        start, end = self.snap(transcript, 0, 54.2)
+        self.assertEqual((start, end), (0, 57.85))
+        clip = candidate(start, end)
+        selection = SelectionResult({}, [], [], True, 0, [])
+        self.assertEqual(reconcile_visual(
+            [clip], selection, transcript, ClipSettings(1, 25, 55), style="educar", min_words=None,
+        ), [clip])
+
+    def test_falls_back_to_previous_complete_sentence_or_drops_unsafe_range(self):
+        transcript = Transcript([self.sentence(0, 24, "primero."), self.sentence(25, 64, "segundo.")])
+        self.assertEqual(self.snap(transcript, 0, 52), (0, 24.35))
+        self.assertEqual(self.snap(transcript, 0, 52, video_duration=56), (0, 24.35))
+        self.assertEqual(self.snap(transcript, 0, 52, minimum=30), (0, 0))
+        self.assertEqual(self.snap(transcript, 12, 60), (24.85, 64))
+
+    def test_short_proposal_and_heuristic_expand_by_whole_sentences(self):
+        transcript = Transcript([
+            self.sentence(0, 11, "introducción."), self.sentence(11.5, 27.4, "ejemplo."),
+            self.sentence(28, 40.3, "cierre."),
+        ], duration=42)
+        settings = ClipSettings(1, 25, 55)
+        _, clips = normalize_selection({"clips": [{"inicio": 0, "fin": 10.6}]}, transcript, settings)
+        self.assertEqual([(clip.start, clip.end) for clip in clips], [(0, 27.75)])
+        heuristic = heuristic_candidates(transcript, settings)
+        self.assertTrue(heuristic)
+        for clip in heuristic:
+            self.assertEqual(self.snap(transcript, clip.start, clip.end), (clip.start, clip.end))
+        segments = tuple(transcript.segments)
+        block = TranscriptBlock("1", segments, segments)
+        for prompt in (selection_prompt(transcript, settings), _selector_prompt(block, settings, "educar", "es")):
+            self.assertIn("entre 32 y 50 segundos", prompt)
+            self.assertIn("25–28 segundos", prompt)
+
+    def test_segment_only_transcript_never_splits_a_segment(self):
+        transcript = Transcript([
+            Segment(1, 13, "Presento el problema"),
+            Segment(13.2, 33, "y explico la solución."),
+        ], duration=34)
+        self.assertEqual(self.snap(transcript, 3, 12, minimum=10), (0.85, 33.35))
+
+    def test_overlapping_word_times_do_not_produce_unsafe_boundaries(self):
+        transcript = Transcript([Segment(0, 8, "Una prueba. Otra demostración.", [
+            Word(0, 1, "Una"), Word(1.1, 3, "prueba."), Word(2.8, 4.0, "Otra"),
+            Word(4.1, 8, "demostración."),
+        ])], duration=9)
+        self.assertEqual(self.snap(transcript, 0, 2.9, minimum=2, maximum=8), (0, 8.35))
 
 
 class PresentationFramingTests(unittest.TestCase):
@@ -263,6 +352,27 @@ class PresentationFramingTests(unittest.TestCase):
             _, center = find_speaker_crop(Path("talk.mp4"), 0, 20)
         self.assertLess(corner, 0.20)
         self.assertGreater(center, 0.25)
+
+    def test_auto_presentation_works_with_fit_and_yields_to_explicit_crop_modes(self):
+        transcript = Transcript([Segment(60, 80, "Te muestro los pasos")])
+        for framing in ("fit", "auto", "fill", "face"):
+            expected = framing in {"fit", "auto"}
+            with self.subTest(framing=framing), TemporaryDirectory() as tmp:
+                args = build_parser().parse_args([
+                    "video.mp4", "--framing", framing, "--diagram-zoom", "auto", "--split-webcam", "auto",
+                ])
+                directory = Path(tmp)
+                layout = DiagramLayout(True, self.ROI, "bottom-right")
+                with patch("clipper.cli.detect_layout_cv", return_value=layout) as detect, \
+                        patch("clipper.cli.find_speaker_crop", return_value=((0, 0, 300, 540), 0.9)), \
+                        patch("clipper.cli.render_clip") as render:
+                    _render_one_clip(
+                        args, 1, candidate(), Path("video.mp4"), transcript, directory, directory,
+                        "off", "auto", "libx264", None, None, 30, None, "auto", False,
+                    )
+                self.assertEqual(detect.called, expected)
+                self.assertEqual(render.call_args.kwargs["split_webcam"], expected)
+                self.assertEqual(render.call_args.kwargs["diagram_roi"], self.ROI if expected else None)
 
     def test_cli_detects_layout_before_trying_face_crop(self):
         clip = candidate()
