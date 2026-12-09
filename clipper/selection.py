@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from enum import Enum, auto
 import math
 from random import uniform
@@ -9,6 +9,7 @@ from textwrap import shorten, wrap
 from time import monotonic, sleep
 from typing import Any, Callable
 
+from .checkpoints import Checkpoints
 from .inference import InferenceError, InferenceErrorKind, RequestBudget
 from .ollama import (
     COMPACT_SELECTION_FORMAT, OllamaClient, _resolve_style, chunk_transcript, ranking_prompt, selection_prompt,
@@ -225,13 +226,14 @@ def _block_selection(
 class _Selection:
     def __init__(
         self, client: OllamaClient, transcript: Transcript, settings: ClipSettings, style: str,
-        sleeper: Callable[[float], None],
+        sleeper: Callable[[float], None], cache: Checkpoints | None,
     ) -> None:
         self.client = client
         self.transcript = transcript
         self.settings = settings
         self.style = style
         self.sleeper = sleeper
+        self.cache = cache
         self.warnings: list[str] = []
         self.failures: list[TranscriptBlock] = []
         self.summaries: list[dict[str, Any]] = []
@@ -254,7 +256,36 @@ class _Selection:
                 return False
         return False
 
+    def load_block(
+        self, block: TranscriptBlock, settings: ClipSettings,
+    ) -> tuple[dict[str, Any], list[ClipCandidate]] | None:
+        identity = self.client.cache_identity("selector") if self.cache is not None else None
+        if identity is None:
+            return None
+        saved = self.cache.get("selection", self.block_key(block, settings, identity))
+        if saved is None:
+            return None
+        try:
+            return saved["summary"], [ClipCandidate.from_checkpoint(item) for item in saved["candidates"]]
+        except (KeyError, TypeError, ValueError):
+            self.warnings.append(f"Se ignoró el checkpoint inválido del bloque {block.id}.")
+            return None
+
+    def block_key(self, block: TranscriptBlock, settings: ClipSettings, identity: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "version": 1, "model": identity, "style": self.style, "settings": asdict(settings),
+            "source": self.cache.video_sha,
+            "duration": self.transcript.duration, "language": self.transcript.language, "block": asdict(block),
+        }
+
     def process(self, block: TranscriptBlock, settings: ClipSettings, budget: RequestBudget, depth: int = 0) -> None:
+        cached = self.load_block(block, settings)
+        if cached is not None:
+            summary, candidates = cached
+            self.summaries.append(summary)
+            self.candidates.extend(candidates)
+            print(f"Checkpoint de selección reutilizado para bloque {block.id}")
+            return
         repair = False
         error_label = "presupuesto agotado"
         attempt = 0
@@ -275,6 +306,11 @@ class _Selection:
                 summary, candidates = _block_selection(raw, block, piece, current, self.style)
                 self.summaries.append(summary)
                 self.candidates.extend(candidates)
+                identity = self.client.cache_identity("selector") if self.cache is not None else None
+                if identity is not None:
+                    self.cache.put("selection", self.block_key(block, settings, identity), {
+                        "summary": summary, "candidates": [asdict(clip) for clip in candidates],
+                    })
                 return
             except InferenceError as exc:
                 error_label = _error_label(exc)
@@ -382,10 +418,11 @@ def select_clips(
     policy: RecoveryPolicy = RecoveryPolicy(),
     clock: Callable[[], float] = monotonic,
     sleeper: Callable[[float], None] = sleep,
+    cache: Checkpoints | None = None,
 ) -> SelectionResult:
     deadline = clock() + policy.seconds
     blocks = plan_blocks(transcript, chunk_chars, overlap_seconds=min(15.0, settings.max_duration / 2))
-    selection = _Selection(client, transcript, settings, style, sleeper)
+    selection = _Selection(client, transcript, settings, style, sleeper, cache)
     discovery = RequestBudget(min(deadline, clock() + 15), remaining_requests=6, clock=clock)
     model_check_started = clock()
     ready = bool(blocks) and selection.preflight(discovery)
@@ -408,7 +445,22 @@ def select_clips(
                        if item["estilo_aplicado"] != "auto"), style)
     ranked = []
     if pool and len(selection.summaries) > 1:
-        summary, ranked = selection.rank(pool, RequestBudget(deadline, policy.requests_per_block, clock))
+        identity = client.cache_identity("ranking") if cache is not None else None
+        ranking_key = {"model": identity, "candidates": [asdict(clip) for clip in pool], "settings": asdict(settings),
+                       "style": style, "language": transcript.language, "version": 1}
+        saved_ranking = cache.get("ranking", ranking_key) if identity is not None else None
+        if saved_ranking is not None:
+            try:
+                summary = saved_ranking["summary"]
+                ranked = [ClipCandidate.from_checkpoint(item) for item in saved_ranking["candidates"]]
+            except (KeyError, ValueError, TypeError):
+                ranked = []
+        if ranked:
+            print("Checkpoint de ranking reutilizado")
+        else:
+            summary, ranked = selection.rank(pool, RequestBudget(deadline, policy.requests_per_block, clock))
+            if identity is not None and summary and not selection.failures:
+                cache.put("ranking", ranking_key, {"summary": summary, "candidates": [asdict(clip) for clip in ranked]})
     elif pool:
         ranked = dedupe_candidates(pool, settings.clip_count)
     applied_style = style if style != "auto" else summary.get("estilo_aplicado", style_hint)

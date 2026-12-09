@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import argparse
+from importlib.metadata import PackageNotFoundError, version
+from hashlib import sha256
 import json
 import shutil
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from dataclasses import asdict
 import sys
 import tempfile
 from pathlib import Path
@@ -11,6 +15,9 @@ from time import monotonic, perf_counter
 from typing import Any
 
 from .audio_enrich import enrich_transcript_with_audio
+from .checkpoints import (
+    DEPENDENCIES, Checkpoints, atomic_json, atomic_write, default_cache_dir, destination_lock, file_hash, fingerprint,
+)
 from .framing import find_speaker_crop
 from .inference import PROFILE_FIELDS, InferenceMetrics, RequestBudget
 from .media import (
@@ -30,6 +37,10 @@ from .media import (
     write_ass,
     write_srt,
 )
+from .media_checkpoints import (
+    EXPORT_EXTENSIONS, MEDIA_EXTENSIONS, binary_identity, publish_clip, render_manifest, restore_enrichment,
+    sfx_identity, valid_files, validated_transcript,
+)
 from .ollama import OllamaClient, polish_clip_subtitles
 from .selection import RecoveryPolicy, select_clips, validate_seconds
 from .schema import (
@@ -44,6 +55,7 @@ from .schema import (
     normalize_source_url,
     viral_highlight_times,
     write_clip_text,
+    clip_post_text,
     write_json,
 )
 from .transcribe import DEFAULT_WHISPER_PROMPT, transcribe_audio
@@ -122,6 +134,13 @@ def build_parser() -> argparse.ArgumentParser:
     recovery.add_argument("--selection-requests-per-block", type=int, default=3, help="Cupo HTTP por bloque y sus hijos")
     recovery.add_argument("--vision-budget", type=float, default=120, help="Segundos para verificación visual")
     recovery.add_argument("--subtitles-budget", type=float, default=90, help="Segundos para corrección de subtítulos")
+    cache = parser.add_argument_group("Checkpoints locales")
+    cache_mode = cache.add_mutually_exclusive_group()
+    cache_mode.add_argument("--resume", action="store_true", help="Retoma etapas y clips compatibles")
+    cache_mode.add_argument("--no-cache", action="store_true", help="Desactiva la caché local")
+    cache.add_argument("--cache-dir", type=Path, help="Directorio privado de checkpoints")
+    cache.add_argument("--force-stage", choices=tuple(DEPENDENCIES), action="append", default=[],
+                       help="Recalcula una etapa y sus dependientes")
     parser.add_argument("--chunk-chars", type=int, default=12000, help="Tamaño de cada bloque para transcripciones largas")
     parser.add_argument(
         "--style",
@@ -344,18 +363,38 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.min_clip_words is not None and args.min_clip_words < 1:
         parser.error("--min-clip-words debe ser positivo")
+    if args.no_cache and (args.force_stage or args.cache_dir):
+        parser.error("--no-cache es incompatible con --force-stage y --cache-dir")
     workdir = Path(tempfile.mkdtemp(prefix="ai-local-clipping-"))
     timer = StageTimer()
     started = timer.start()
+    cache = Checkpoints(
+        None if args.no_cache else (args.cache_dir or default_cache_dir()).expanduser().resolve(),
+        resume=args.resume, force=args.force_stage,
+    )
+    warnings: list[str] = []
+    status = "failed"
     try:
-        return _run(args, workdir, timer)
-    except ClipError as exc:
+        output = Path(args.output).expanduser().resolve()
+        locks = {output.with_name(f".{output.name}.lock")}
+        if args.render_dir:
+            locks.add(Path(args.render_dir).expanduser().resolve() / ".ai-local-clipping.lock")
+        with ExitStack() as stack:
+            for lock in sorted(locks):
+                stack.enter_context(destination_lock(lock))
+            result = _run(args, workdir, timer, cache, warnings)
+        status = "degraded" if any("RESULTADO_DEGRADADO" in warning for warning in warnings) else "complete"
+        return result
+    except (ClipError, OSError) as exc:
+        warnings.append(str(exc))
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
+        status = "cancelled"
         print("Cancelado.", file=sys.stderr)
         return 130
     finally:
+        cache.finish(status, warnings)
         timer.mark("total", started)
         if args.keep_workdir:
             print(f"Directorio temporal: {workdir}")
@@ -379,8 +418,19 @@ def _print_inference_metrics(metrics: InferenceMetrics) -> None:
     )
 
 
-def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = None) -> int:
-    timer = timer or StageTimer()
+def _package_versions(*names: str) -> dict[str, str | None]:
+    versions = {}
+    for name in names:
+        try:
+            versions[name] = version(name)
+        except PackageNotFoundError:
+            versions[name] = None
+    return versions
+
+
+def _run(
+    args: argparse.Namespace, workdir: Path, timer: StageTimer, cache: Checkpoints, warnings: list[str],
+) -> int:
     if args.chunk_chars < 1000:
         raise ClipError("--chunk-chars debe ser al menos 1000")
     if args.isolate_vocals and args.no_isolate_vocals:
@@ -411,6 +461,8 @@ def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = Non
         if not video.is_file():
             raise ClipError(f"No existe el archivo: {video}")
         source = str(video)
+    cache.video_sha = file_hash(video) if cache.root is not None else None
+    cache.source = f"url:{video.stem}" if url else "local"
     source_url = normalize_source_url(args.source_url or url)
     if source_url:
         print(f"Video original: {source_url}")
@@ -426,7 +478,6 @@ def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = Non
         source_width, source_height = 0, 0
     native_vertical = source_height >= source_width > 0
 
-    warnings: list[str] = []
     started = timer.start()
     enhance_mode = resolve_enhance_mode(args.enhance_video, video, height=source_height or None)
     noise_floor = detect_noise_floor(video)
@@ -449,67 +500,90 @@ def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = Non
         print(f"VA-API: {encoder_device}")
 
     audio: Path | None = None
+    audio_inputs = {
+        "video": cache.video_sha, "mode": audio_mode, "clean": not args.no_clean_audio,
+        "isolate": args.isolate_vocals, "duration": duration, "algorithm": 1,
+        "ffmpeg": binary_identity("ffmpeg") if cache.root is not None else None,
+        "cleaners": [binary_identity(name) for name in ("deepFilter", "deep-filter", "demucs")]
+        if cache.root is not None and audio_mode != "studio" and not args.no_clean_audio else None,
+        "packages": _package_versions("demucs", "deepfilternet")
+        if cache.root is not None and audio_mode != "studio" and not args.no_clean_audio else None,
+    }
+
+    def prepared_audio() -> Path:
+        nonlocal audio
+        if audio is None:
+            started = timer.start()
+            audio = extract_audio(video, workdir) if args.no_clean_audio else preparar_audio_limpio(
+                video, workdir / "audio_limpio.wav", isolate_vocals=args.isolate_vocals, audio_mode=audio_mode,
+                workdir=workdir, warnings=warnings, duration=duration,
+            )
+            timer.mark("audio_prep", started)
+        return audio
+
     if args.transcript:
         transcript_path = Path(args.transcript).expanduser().resolve()
         if not transcript_path.is_file():
             raise ClipError(f"No existe la transcripción: {transcript_path}")
+        data = transcript_path.read_bytes()
+        raw_inputs = {"video": cache.video_sha, "imported_transcript": sha256(data).hexdigest()}
         print(f"Reutilizando transcripción: {transcript_path}")
-        transcript_data = json.loads(transcript_path.read_text(encoding="utf-8"))
-        transcript = Transcript.from_dict(transcript_data)
     else:
-        started = timer.start()
-        if args.no_clean_audio:
-            audio = extract_audio(video, workdir)
+        raw_inputs = {
+            "audio": audio_inputs, "backend": args.whisper_backend, "model": args.whisper_model,
+            "language": args.whisper_language, "device": args.whisper_device, "prompt": args.whisper_prompt,
+            "implementation": _package_versions("openai-whisper", "faster-whisper", "ctranslate2", "torch")
+            if cache.root is not None else None,
+        }
+    raw = cache.get("transcript", raw_inputs)
+    transcript = None
+    if raw is not None:
+        try:
+            transcript = validated_transcript(raw, duration)
+            print("Checkpoint de transcripción reutilizado")
+        except ClipError:
+            warnings.append("Se ignoró una transcripción incompatible de la caché.")
+    if transcript is None:
+        if args.transcript:
+            try:
+                imported = json.loads(data)
+            except (UnicodeError, ValueError) as exc:
+                raise ClipError(f"JSON de transcripción inválido en {transcript_path}: {exc}") from exc
+            transcript = validated_transcript(imported, duration, legacy_import=True)
         else:
-            audio = preparar_audio_limpio(
-                video,
-                workdir / "audio_limpio.wav",
-                isolate_vocals=args.isolate_vocals,
-                audio_mode=audio_mode,
-                workdir=workdir,
-                warnings=warnings,
-                duration=duration,
+            wav = prepared_audio()
+            print("Transcribiendo con Whisper...")
+            started = timer.start()
+            language = None if args.whisper_language.lower() == "auto" else args.whisper_language
+            transcript = transcribe_audio(
+                wav, workdir, model_name=args.whisper_model, language=language, device=args.whisper_device,
+                backend=args.whisper_backend, whisper_prompt=args.whisper_prompt,
             )
-            print(f"Audio limpio: {audio.name}")
-        timer.mark("audio_prep", started)
-        print("Transcribiendo con Whisper...")
-        started = timer.start()
-        language = None if args.whisper_language.lower() == "auto" else args.whisper_language
-        transcript = transcribe_audio(
-            audio,
-            workdir,
-            model_name=args.whisper_model,
-            language=language,
-            device=args.whisper_device,
-            backend=args.whisper_backend,
-            whisper_prompt=args.whisper_prompt,
-        )
-        timer.mark("whisper", started)
+            timer.mark("whisper", started)
+            transcript.duration = duration
+        cache.put("transcript", raw_inputs, asdict(transcript))
 
-    if audio is None:
+    enrich_inputs = {"audio": audio_inputs, "transcript": asdict(transcript), "algorithm": 1}
+    saved = cache.get("enrichment", enrich_inputs)
+    enrichment = None
+    if saved is not None:
+        try:
+            enrichment = restore_enrichment(saved, duration)
+            print("Checkpoint de enriquecimiento acústico reutilizado")
+        except (ClipError, ValueError, KeyError, TypeError, AttributeError):
+            warnings.append("Se ignoró un checkpoint de enriquecimiento incompleto.")
+    if enrichment is None:
+        wav = prepared_audio()
         started = timer.start()
-        if args.no_clean_audio:
-            audio = extract_audio(video, workdir)
-        else:
-            audio = preparar_audio_limpio(
-                video,
-                workdir / "audio_limpio.wav",
-                isolate_vocals=args.isolate_vocals,
-                audio_mode=audio_mode,
-                workdir=workdir,
-                warnings=warnings,
-                duration=duration,
-            )
-        timer.mark("audio_prep_enrich", started)
-    started = timer.start()
-    enrichment = enrich_transcript_with_audio(transcript, audio)
-    timer.mark("audio_enrich", started)
+        enrichment = enrich_transcript_with_audio(transcript, wav)
+        enrichment.transcript.duration = duration
+        cache.put("enrichment", enrich_inputs, asdict(enrichment))
+        timer.mark("audio_enrich", started)
+        print("Enriquecimiento acústico aplicado")
     transcript = enrichment.transcript
-    print("Enriquecimiento acústico aplicado")
-    transcript.duration = duration
     if args.transcript_out:
         transcript_out = Path(args.transcript_out).expanduser().resolve()
-        write_json(transcript_out, transcript.to_dict())
+        atomic_json(transcript_out, transcript.to_dict())
         print(f"Transcripción guardada: {transcript_out}")
 
     effective_style = args.style
@@ -524,7 +598,7 @@ def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = Non
     started = timer.start()
     selection = select_clips(
         client, transcript, settings, chunk_chars=args.chunk_chars, style=effective_style,
-        min_words=args.min_clip_words, policy=policy,
+        min_words=args.min_clip_words, policy=policy, cache=cache,
     )
     timer.record("ollama_model_check", selection.model_check_seconds)
     timer.mark("ollama_texto", started + selection.model_check_seconds)
@@ -584,13 +658,25 @@ def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = Non
         print("Corrigiendo subtítulos por clip con Ollama...")
         started = timer.start()
         budget = RequestBudget(monotonic() + args.subtitles_budget)
+        identity = client.cache_identity("subtitles") if cache.root is not None else None
+        transcript_key = fingerprint(asdict(transcript)) if identity is not None else None
         for index, clip in enumerate(candidates):
+            key = {"version": 1, "model": identity, "transcript": transcript_key, "start": clip.start, "end": clip.end}
+            cached = cache.get("subtitles", key) if identity is not None else None
+            if cached is not None:
+                try:
+                    render_transcripts[index] = validated_transcript(cached, duration)
+                    print(f"Checkpoint de subtítulos reutilizado para clip_{index + 1:02d}")
+                    continue
+                except ClipError:
+                    warnings.append("Se ignoró un checkpoint de subtítulos inválido.")
             if not budget.available():
                 warnings.append("RESULTADO_DEGRADADO: presupuesto de subtítulos agotado. Se conservó el texto original.")
                 break
-            render_transcripts[index] = polish_clip_subtitles(
-                client, transcript, clip.start, clip.end, warnings=warnings, budget=budget
-            )
+            polished = polish_clip_subtitles(client, transcript, clip.start, clip.end, warnings=warnings, budget=budget)
+            render_transcripts[index] = polished
+            if identity is not None and polished is not transcript:
+                cache.put("subtitles", key, asdict(polished))
         timer.mark("subtitle_polish", started)
 
     crops: list[tuple[int, int, int, int] | None] = []
@@ -598,41 +684,76 @@ def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = Non
     render_details: list[dict[str, float]] = []
     if render_dir:
         render_dir.mkdir(parents=True, exist_ok=True)
-        print(f"Renderizando {len(candidates)} clips en {render_dir} (2 en paralelo)")
         started = timer.start()
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            futures = [
-                executor.submit(
-                    _render_one_clip,
-                    args,
-                    index,
-                    clip,
-                    video,
-                    clip_transcript,
-                    render_dir,
-                    workdir,
-                    enhance_mode,
-                    audio_mode,
-                    encoder,
-                    audio,
-                    clip.start if audio is not None else None,
-                    source_fps,
-                    source_url,
-                    effective_style,
-                    native_vertical,
-                )
-                for index, (clip, clip_transcript) in enumerate(
-                    zip(candidates, render_transcripts), start=1
-                )
-            ]
-            results = [future.result() for future in futures]
-        timer.mark("render_total", started)
-        for crop, framing_mode, clip_warnings, clip_timings in results:
+        shared = {
+            "version": 1, "video": cache.video_sha, "audio": audio_inputs, "fps": source_fps,
+            "encoder": encoder, "encoder_device": str(encoder_device), "native_vertical": native_vertical,
+            "opencv": _package_versions("opencv-python", "opencv-python-headless", "opencv-contrib-python",
+                                        "opencv-contrib-python-headless")
+            if cache.root is not None else None,
+            "enhance": enhance_mode, "style": effective_style,
+            "sfx": sfx_identity() if cache.root is not None and args.viral_fx == "on" else {},
+            "flags": {name: getattr(args, name) for name in (
+                "framing", "viral_fx", "diagram_zoom", "split_webcam", "no_vertical",
+                "no_subtitles", "no_vocal_boost", "isolate_vocals", "no_isolate_vocals",
+            )},
+        }
+        jobs = []
+        results = {}
+        for index, (clip, clip_transcript) in enumerate(zip(candidates, render_transcripts), 1):
+            key = {
+                **shared, "destination": str(render_dir), "index": index, "start": clip.start, "end": clip.end,
+                "hook": clip.hook_visual_pantalla, "title": clip.titulo_corto or clip.title,
+                "diagram_roi": clip.diagram_roi, "webcam_corner": clip.webcam_corner,
+                "subtitles": fingerprint(asdict(clip_transcript)) if cache.root is not None else None,
+            }
+            saved = cache.get("render", key)
+            reusable = (isinstance(saved, dict) and isinstance(saved.get("result"), list)
+                        and len(saved["result"]) == 4
+                        and valid_files(render_dir, index, saved.get("files", {}), MEDIA_EXTENSIONS))
+            if reusable:
+                print(f"Checkpoint de render reutilizado para clip_{index:02d}")
+                results[index] = saved["result"]
+            else:
+                jobs.append((index, clip, clip_transcript, key))
+        if jobs:
+            print(f"Renderizando {len(jobs)} clips en {render_dir} (2 en paralelo)")
+            wav = prepared_audio()
+
+            def render_job(index, clip, clip_transcript, key):
+                with tempfile.TemporaryDirectory(prefix=f".clip_{index:02d}.", dir=render_dir) as staging_dir:
+                    staging = Path(staging_dir)
+                    result = _render_one_clip(
+                        args, index, clip, video, clip_transcript, staging, workdir, enhance_mode,
+                        audio_mode, encoder, wav, clip.start, source_fps, source_url, effective_style, native_vertical,
+                    )
+                    hashes = render_manifest(staging, index, clip.end - clip.start)
+                    publish_clip(staging, render_dir, index)
+                    cache.put("render", key, {"files": hashes, "result": result})
+                    return result
+
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                futures = [(job[0], executor.submit(render_job, *job)) for job in jobs]
+                for index, future in futures:
+                    results[index] = future.result()
+        for index, clip in enumerate(candidates, 1):
+            export_key = {"version": 1, "destination": str(render_dir), "index": index,
+                          "clip": asdict(clip), "source_url": source_url}
+            saved = cache.get("export", export_key)
+            if saved is None or not valid_files(render_dir, index, saved, EXPORT_EXTENSIONS):
+                txt, meta = (render_dir / f"clip_{index:02d}.{ext}" for ext in EXPORT_EXTENSIONS)
+                atomic_write(txt, clip_post_text(clip, source_url).encode("utf-8"))
+                atomic_json(meta, clip_metadata(clip, index, source_url))
+                if cache.root is not None:
+                    cache.put("export", export_key, {"txt": file_hash(txt), "json": file_hash(meta)})
+            crop, framing_mode, clip_warnings, clip_timings = results[index]
             crops.append(crop)
             framing_modes.append(framing_mode)
             warnings.extend(clip_warnings)
             render_details.append(clip_timings)
+        timer.mark("render_total", started)
 
+    warnings.extend(cache.warnings)
     warnings.extend(client.warnings)
     output = build_output(
         source=source,
@@ -657,7 +778,7 @@ def _run(args: argparse.Namespace, workdir: Path, timer: StageTimer | None = Non
     )
     output_path = Path(args.output).expanduser().resolve()
     started = timer.start()
-    write_json(output_path, output)
+    atomic_json(output_path, output)
     timer.mark("json_output", started)
     print(f"Listo: {output_path} ({len(candidates)} clips)")
     for index, clip in enumerate(candidates, start=1):

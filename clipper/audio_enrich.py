@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import wave
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from statistics import median
@@ -85,7 +86,7 @@ def enrich_transcript_with_audio(
     peaks: dict[int, float] = {}
     events: dict[int, list[str]] = {}
     for index, segment in enumerate(segments):
-        text = segment.text.strip()
+        text = re.sub(r"(?:\s*\[(?:PAUSA [0-9.]+s|ÉNFASIS ALTO|REACCIÓN/RISAS)\])+\s*$", "", segment.text).strip()
         tags: list[str] = []
         rms = segment_rms[index]
         if median_rms > 0 and rms > median_rms * emphasis_ratio:

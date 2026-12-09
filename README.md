@@ -150,6 +150,12 @@ Un timeout, un HTTP transitorio o una respuesta inválida puede activar un reint
 
 Si la respuesta visual excede el contexto o se trunca, el CLI reintenta con menos fotogramas. Si el formato reducido también falla por tamaño, los clips restantes pasan al encuadre local. En instalaciones de OpenCV sin el clasificador Haar, el modo automático puede usar encuadre completo y mantener la detección local de diagramas.
 
+## Reanudar una ejecución
+
+La caché local guarda la transcripción y el análisis acústico compatibles aunque no se indique `--resume`. Con `--resume` se reutilizan además los bloques de selección, el ranking, los subtítulos corregidos y los renders publicados y verificados. Repite el comando con el mismo `--render-dir` para reutilizar MP4 existentes. El contenido descargado se valida por su huella tras cada adquisición.
+
+La caché usa `$XDG_CACHE_HOME/ai-local-clipping` o `~/.cache/ai-local-clipping`. `--cache-dir` cambia la ubicación y `--no-cache` desactiva lecturas y escrituras de checkpoints. `--force-stage` es repetible y acepta `transcript`, `enrichment`, `selection`, `ranking`, `vision`, `editorial`, `subtitles`, `render` y `export`. Los manifiestos privados de cada ejecución quedan bajo `runs/`. La compatibilidad del modelo de Ollama se comprueba con el digest informado por el servidor.
+
 ## Formato de `clips.json`
 
 ```json

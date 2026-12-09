@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import replace
+from dataclasses import asdict, replace
 from time import monotonic
 from typing import Any, Callable, Mapping
 
@@ -273,6 +273,12 @@ class OllamaClient:
         if known in models:
             return known, models[known]
         return model, None
+
+    def cache_identity(self, role: str, model: str | None = None) -> dict[str, Any] | None:
+        name, digest = self._model_key(model or self.text_models.get(role, self.model))
+        if not digest:
+            return None
+        return {"host": self.host, "model": name, "digest": digest, "profile": asdict(self.profiles[role])}
 
     def model_capabilities(
         self, model: str, deadline: float, budget: RequestBudget | None = None,
