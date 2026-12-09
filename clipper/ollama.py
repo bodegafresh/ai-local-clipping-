@@ -24,6 +24,8 @@ from .inference import (
     validate_schema,
 )
 
+from .telemetry import RunTelemetry
+
 from .schema import (
     ClipCandidate,
     ClipSettings,
@@ -208,6 +210,7 @@ class OllamaClient:
         *,
         overrides: Mapping[str, Any] | None = None,
         on_metrics: Callable[[InferenceMetrics], None] | None = None,
+        telemetry: RunTelemetry | None = None,
     ) -> None:
         raw_host = host or os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
         if not raw_host.startswith(("http://", "https://")):
@@ -227,6 +230,7 @@ class OllamaClient:
         self.metrics: list[InferenceMetrics] = []
         self.warnings: list[str] = []
         self.on_metrics = on_metrics
+        self.telemetry = telemetry
         self._models: dict[str, str | None] | None = None
         self._capabilities: dict[tuple[str, str | None], ModelCapabilities] = {}
         self._json_only: set[tuple[tuple[str, str | None], str]] = set()
@@ -238,7 +242,30 @@ class OllamaClient:
         if budget is not None:
             deadline = min(deadline, budget.deadline)
             budget.consume(deadline)
-        return self.transport.request(endpoint, payload, deadline, limit)
+        if self.telemetry is None or endpoint in ("/api/generate", "/api/chat"):
+            return self.transport.request(endpoint, payload, deadline, limit)
+        started = monotonic()
+        status, http_status = "ok", None
+        try:
+            return self.transport.request(endpoint, payload, deadline, limit)
+        except InferenceError as exc:
+            status, http_status = exc.kind.value, exc.http_status
+            raise
+        except KeyboardInterrupt:
+            status = "cancelled"
+            raise
+        except Exception:
+            status = "unexpected"
+            raise
+        finally:
+            transfer = getattr(self.transport, "last_transfer", None)
+            self.telemetry.probe(endpoint, monotonic() - started, status,
+                                 http_status or (transfer.http_status if transfer else None), transfer)
+
+    def runtime_snapshot(self, endpoint: str, timeout: float = 5.0) -> dict[str, Any]:
+        if endpoint not in ("/api/version", "/api/ps"):
+            raise ValueError("La sonda de entorno solo admite /api/version o /api/ps")
+        return self._request(endpoint, None, monotonic() + timeout, METADATA_BYTES, None)
 
     def list_models(
         self, *, deadline: float | None = None, budget: RequestBudget | None = None,
@@ -387,7 +414,12 @@ class OllamaClient:
         deadline = clock() + timeout
         if budget is not None:
             deadline = min(deadline, budget.deadline)
-        profile, thinking = self._effective_profile(model, role, deadline, temperature, budget=budget)
+        try:
+            profile, thinking = self._effective_profile(model, role, deadline, temperature, budget=budget)
+        except InferenceError as exc:
+            if self.telemetry is not None:
+                self.telemetry.event("admission_rejected", role, reason=exc.kind.value)
+            raise
         model_key = self._model_key(model)
         format_key = (model_key, endpoint)
         schema_text = json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
@@ -402,6 +434,8 @@ class OllamaClient:
             )
             input_limit = profile.num_ctx - profile.num_predict
             if input_tokens > input_limit:
+                if self.telemetry is not None:
+                    self.telemetry.event("admission_rejected", role, reason="input_budget")
                 raise InferenceError(
                     InferenceErrorKind.INPUT_BUDGET,
                     f"Entrada estimada de {input_tokens} tokens supera el presupuesto de {input_limit} del rol {role}",
@@ -427,6 +461,8 @@ class OllamaClient:
                 if response_format != "schema" or exc.kind != InferenceErrorKind.SCHEMA_UNSUPPORTED:
                     raise
                 self._json_only.add(format_key)
+                if self.telemetry is not None:
+                    self.telemetry.event("retry", role, reason="schema_unsupported")
                 self.warnings.append(
                     f"Ollama ({role}, {model}): JSON Schema rechazado. Se usará JSON con validación local."
                 )
@@ -449,9 +485,10 @@ class OllamaClient:
         started = clock()
         envelope: dict[str, Any] = {}
         status, http_status = "ok", None
+        previous_transfer = getattr(self.transport, "last_transfer", None)
+        limit = min(MAX_RESPONSE_BYTES, 8192 + profile.num_ctx * 12 + profile.num_predict * 96)
         try:
             # Generate can include a context token array alongside the response.
-            limit = min(MAX_RESPONSE_BYTES, 8192 + profile.num_ctx * 12 + profile.num_predict * 96)
             envelope = self._request(endpoint, payload, deadline, limit, budget)
             result = _completed_json(envelope, endpoint, profile, schema)
             if clock() >= deadline:
@@ -463,13 +500,26 @@ class OllamaClient:
         except KeyboardInterrupt:
             status = "cancelled"
             raise
+        except Exception:
+            status = "unexpected"
+            raise
         finally:
+            transfer = getattr(self.transport, "last_transfer", None)
+            if transfer is previous_transfer:
+                transfer = None
             metric = InferenceMetrics.build(
                 envelope=envelope, role=role, endpoint=endpoint, model=model_key[0], model_digest=model_key[1],
                 response_format=response_format, profile=profile, thinking=thinking,
-                elapsed_seconds=clock() - started, status=status, http_status=http_status,
+                elapsed_seconds=clock() - started, status=status,
+                http_status=http_status or (transfer.http_status if transfer else None),
+                request_bytes=transfer.request_bytes if transfer else None,
+                response_bytes=transfer.response_bytes if transfer else None,
+                response_limit_bytes=transfer.response_limit_bytes if transfer else limit,
+                keep_alive=payload.get("keep_alive"), effective_timeout_seconds=max(0.0, deadline - started),
             )
             self.metrics.append(metric)
+            if self.telemetry is not None:
+                self.telemetry.inference(metric)
             if self.on_metrics is not None:
                 self.on_metrics(metric)
 

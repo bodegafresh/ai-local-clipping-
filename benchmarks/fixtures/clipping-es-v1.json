@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "style": "educar",
+  "transcript": {
+    "idioma": "es",
+    "duracion_segundos": 92,
+    "segmentos": [
+      {"inicio": 0, "fin": 6, "texto": "Hola, hola, ¿se escucha? Todavía estoy probando el audio. Me escucho en el retorno. Voy a esperar un poco a que aparezca todo en la pantalla."},
+      {"inicio": 6, "fin": 12, "texto": "Esta guía incluye dos ejemplos. Primero veremos cómo detectar un gasto repetido y después prepararé una rutina breve para agrupar mensajes. Voy a compartir la pantalla."},
+      {"inicio": 12, "fin": 18, "texto": "Antes de comenzar, voy a cerrar una ventana. Esta parte es de preparación. Dejen el comentario para cuando terminemos el ejemplo."},
+      {"inicio": 18, "fin": 24, "texto": "Para detectar cobros duplicados, registro cada gasto junto a su fecha, comercio y monto. En esta hoja tengo dos cobros iguales del mismo comercio."},
+      {"inicio": 24, "fin": 30, "texto": "Ordeno los movimientos por comercio y luego por fecha. Con ese orden es más fácil comparar el monto y distinguir si las compras fueron realmente distintas."},
+      {"inicio": 30, "fin": 36, "texto": "Marco los registros que coinciden, pero guardo la boleta de cada compra. Dos filas iguales pueden existir porque compré el mismo producto en momentos diferentes."},
+      {"inicio": 36, "fin": 42, "texto": "Antes de reclamar reviso la hora y el comprobante original. Con esa verificación puedo explicar el posible duplicado sin borrar registros ni confundir dos compras legítimas."},
+      {"inicio": 42, "fin": 49, "texto": "Voy a pasar a otra ventana. El cuadro queda a la derecha, el cursor está un poco abajo. Esperemos que la pantalla se vea completa."},
+      {"inicio": 49, "fin": 57, "texto": "En la siguiente parte quiero mostrar una rutina distinta. La idea general es ordenar la información y evitar saltar entre aplicaciones."},
+      {"inicio": 57, "fin": 63, "texto": "Si revisas mensajes cada vez que aparece una notificación, agrúpalos en un solo bloque. Primero escribe las tareas que necesitan respuesta en una lista corta."},
+      {"inicio": 63, "fin": 70, "texto": "Silencio las notificaciones durante ese bloque. Cuando termino la primera respuesta vuelvo a la lista para elegir el siguiente asunto, en vez de abrir otra aplicación."},
+      {"inicio": 70, "fin": 75, "texto": "Dejo al final los mensajes informativos. Si una respuesta necesita más investigación, anoto la pregunta pendiente y paso a la siguiente para conservar el foco."},
+      {"inicio": 75, "fin": 81, "texto": "Al terminar vuelvo a habilitar las notificaciones. El resultado que reviso es cuántas conversaciones pude cerrar y cuáles requieren un nuevo bloque de trabajo."},
+      {"inicio": 81, "fin": 92, "texto": "Eso es todo por hoy. Voy a dejar la pantalla compartida un momento más mientras cierro la ventana. Gracias por acompañarme."}
+    ]
+  },
+  "reference_ranges": [[18, 42], [57, 81]],
+  "editorial_range": [18, 42],
+  "visual": {"range": [18, 42], "diagram_roi": [0.15, 0.22, 0.68, 0.54], "webcam_corner": "none"}
+}

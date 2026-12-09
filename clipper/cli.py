@@ -20,7 +20,7 @@ from .checkpoints import (
 )
 from .editorial import apply_editorial
 from .framing import find_speaker_crop
-from .inference import PROFILE_FIELDS, InferenceMetrics, RequestBudget
+from .inference import PROFILE_FIELDS, InferenceError, InferenceMetrics, RequestBudget
 from .media import (
     detect_noise_floor,
     download_video,
@@ -57,21 +57,36 @@ from .schema import (
     clip_post_text,
     write_json,
 )
+from .telemetry import RunTelemetry, inference_scope
 from .transcribe import DEFAULT_WHISPER_PROMPT, transcribe_audio
 from .vision import detect_layout_cv, find_vision_model, refine_candidates
 
 
 class StageTimer:
-    def __init__(self) -> None:
+    def __init__(self, telemetry: RunTelemetry | None = None) -> None:
         self.times: dict[str, float] = {}
+        self.telemetry = telemetry
+        self.active: dict[str, float] = {}
 
-    def start(self) -> float:
-        return perf_counter()
+    def start(self, label: str | None = None) -> float:
+        started = perf_counter()
+        if label is not None:
+            self.active[label] = started
+        return started
+
+    def finish_pending(self, status: str) -> None:
+        if self.telemetry is not None:
+            for label, started in self.active.items():
+                self.telemetry.stage(label, perf_counter() - started, status)
+        self.active.clear()
 
     def mark(self, label: str, started: float) -> float:
         return self.record(label, perf_counter() - started)
 
     def record(self, label: str, elapsed: float) -> float:
+        self.active.pop(label, None)
+        if self.telemetry is not None:
+            self.telemetry.stage(label, elapsed)
         elapsed = round(elapsed, 3)
         self.times[label] = elapsed
         print(f"Tiempo {label}: {elapsed:.2f}s")
@@ -136,6 +151,7 @@ def build_parser() -> argparse.ArgumentParser:
     recovery.add_argument("--editorial-budget", type=float, default=75, help="Segundos para redactar el copy")
     parser.add_argument("--editorial-model", help="Modelo Ollama para redactar el copy")
     parser.add_argument("--no-editorial", action="store_true", help="Usa copy determinista local")
+    parser.add_argument("--ollama-seed", type=int, help="Semilla de muestreo para Ollama")
     cache = parser.add_argument_group("Checkpoints locales")
     cache_mode = cache.add_mutually_exclusive_group()
     cache_mode.add_argument("--resume", action="store_true", help="Retoma etapas y clips compatibles")
@@ -368,45 +384,67 @@ def main(argv: list[str] | None = None) -> int:
     if args.no_cache and (args.force_stage or args.cache_dir):
         parser.error("--no-cache es incompatible con --force-stage y --cache-dir")
     workdir = Path(tempfile.mkdtemp(prefix="ai-local-clipping-"))
-    timer = StageTimer()
-    started = timer.start()
     cache = Checkpoints(
         None if args.no_cache else (args.cache_dir or default_cache_dir()).expanduser().resolve(),
         resume=args.resume, force=args.force_stage,
     )
+    telemetry = RunTelemetry(cache.run_id)
+    cache.telemetry = telemetry
+    timer = StageTimer(telemetry)
+    started = timer.start()
     warnings: list[str] = []
-    status = "failed"
-    try:
-        output = Path(args.output).expanduser().resolve()
-        locks = {output.with_name(f".{output.name}.lock")}
-        if args.transcript_out:
-            target = Path(args.transcript_out).expanduser().resolve()
-            if target == output:
-                raise ClipError("--transcript-out debe tener una ruta distinta de --output")
-            locks.add(target.with_name(f".{target.name}.lock"))
-        if args.render_dir:
-            locks.add(Path(args.render_dir).expanduser().resolve() / ".ai-local-clipping.lock")
-        with ExitStack() as stack:
+    status, exit_code, error_kind = "failed", 1, None
+    report_path: Path | None = None
+    with ExitStack() as locks_held:
+        try:
+            output = Path(args.output).expanduser().resolve()
+            report = output.with_suffix(".run.json")
+            protected = [args.transcript, args.transcript_out, None if is_url(args.input) else args.input]
+            if any(item and Path(item).expanduser().resolve() == report for item in protected):
+                raise ClipError("El informe de ejecución se superpone con otro archivo de entrada o salida.")
+            locks = {path.with_name(f".{path.name}.lock") for path in (output, report)}
+            if args.transcript_out:
+                target = Path(args.transcript_out).expanduser().resolve()
+                if target == output:
+                    raise ClipError("--transcript-out debe tener una ruta distinta de --output")
+                locks.add(target.with_name(f".{target.name}.lock"))
+            if args.render_dir:
+                locks.add(Path(args.render_dir).expanduser().resolve() / ".ai-local-clipping.lock")
             for lock in sorted(locks):
-                stack.enter_context(destination_lock(lock))
-            result = _run(args, workdir, timer, cache, warnings)
-        status = "degraded" if any("RESULTADO_DEGRADADO" in warning for warning in warnings) else "complete"
-        return result
-    except (ClipError, OSError) as exc:
-        warnings.append(str(exc))
-        print(f"Error: {exc}", file=sys.stderr)
-        return 1
-    except KeyboardInterrupt:
-        status = "cancelled"
-        print("Cancelado.", file=sys.stderr)
-        return 130
-    finally:
-        cache.finish(status, warnings)
-        timer.mark("total", started)
-        if args.keep_workdir:
-            print(f"Directorio temporal: {workdir}")
-        else:
-            shutil.rmtree(workdir, ignore_errors=True)
+                locks_held.enter_context(destination_lock(lock))
+            report_path = report
+            exit_code = _run(args, workdir, timer, cache, warnings)
+            status = "degraded" if any(
+                "RESULTADO_DEGRADADO" in warning or "FALLBACK_CALIDAD" in warning for warning in warnings
+            ) else "complete"
+            return exit_code
+        except (ClipError, OSError) as exc:
+            error_kind = exc.kind.value if isinstance(exc, InferenceError) else "unexpected"
+            warnings.append(str(exc))
+            print(f"Error: {exc}", file=sys.stderr)
+            return exit_code
+        except KeyboardInterrupt:
+            status, exit_code = "cancelled", 130
+            print("Cancelado.", file=sys.stderr)
+            return exit_code
+        except Exception:
+            error_kind = "unexpected"
+            raise
+        finally:
+            timer.finish_pending(status)
+            cache.finish(status, warnings)
+            if args.keep_workdir:
+                print(f"Directorio temporal: {workdir}")
+            else:
+                shutil.rmtree(workdir, ignore_errors=True)
+            timer.mark("total", started)
+            if report_path is not None:
+                try:
+                    atomic_json(report_path, telemetry.report(status, exit_code=exit_code, error_kind=error_kind))
+                    print(f"Informe de ejecución guardado ({status}).",
+                          file=sys.stderr if status != "complete" else sys.stdout)
+                except OSError:
+                    print("No se pudo guardar el informe de ejecución.", file=sys.stderr)
 
 
 def _print_inference_metrics(metrics: InferenceMetrics) -> None:
@@ -455,6 +493,7 @@ def _run(
         args.ollama_host, args.ollama_model,
         overrides={field: getattr(args, f"ollama_{field}") for field in PROFILE_FIELDS},
         on_metrics=_print_inference_metrics,
+        telemetry=timer.telemetry,
     )
     if args.editorial_model:
         client.text_models["editorial"] = args.editorial_model
@@ -462,7 +501,7 @@ def _run(
     if is_url(args.input):
         url = args.input
         print(f"Descargando video: {url}")
-        started = timer.start()
+        started = timer.start("descarga")
         video = download_video(url, workdir)
         timer.mark("descarga", started)
         source = url
@@ -477,7 +516,7 @@ def _run(
     if source_url:
         print(f"Video original: {source_url}")
 
-    started = timer.start()
+    started = timer.start("duracion")
     duration = probe_duration(video)
     timer.mark("duracion", started)
     print(f"Video: {video.name} ({duration:.1f} s)")
@@ -488,7 +527,7 @@ def _run(
         source_width, source_height = 0, 0
     native_vertical = source_height >= source_width > 0
 
-    started = timer.start()
+    started = timer.start("perfil")
     enhance_mode = resolve_enhance_mode(args.enhance_video, video, height=source_height or None)
     noise_floor = detect_noise_floor(video)
     audio_mode = resolve_audio_mode(args.audio_mode, noise_floor)
@@ -523,7 +562,7 @@ def _run(
     def prepared_audio() -> Path:
         nonlocal audio
         if audio is None:
-            started = timer.start()
+            started = timer.start("audio_prep")
             audio = extract_audio(video, workdir) if args.no_clean_audio else preparar_audio_limpio(
                 video, workdir / "audio_limpio.wav", isolate_vocals=args.isolate_vocals, audio_mode=audio_mode,
                 workdir=workdir, warnings=warnings, duration=duration,
@@ -563,7 +602,7 @@ def _run(
         else:
             wav = prepared_audio()
             print("Transcribiendo con Whisper...")
-            started = timer.start()
+            started = timer.start("whisper")
             language = None if args.whisper_language.lower() == "auto" else args.whisper_language
             transcript = transcribe_audio(
                 wav, workdir, model_name=args.whisper_model, language=language, device=args.whisper_device,
@@ -585,7 +624,7 @@ def _run(
             warnings.append("Se ignoró un checkpoint de enriquecimiento incompleto.")
     if enrichment is None:
         wav = prepared_audio()
-        started = timer.start()
+        started = timer.start("audio_enrich")
         enrichment = enrich_transcript_with_audio(transcript, wav)
         enrichment.transcript.duration = duration
         cache.put("enrichment", enrich_inputs, asdict(enrichment))
@@ -606,7 +645,7 @@ def _run(
     settings.validate()
 
     print(f"Analizando con Ollama ({client.model}), presupuesto de selección: {policy.seconds:g}s")
-    started = timer.start()
+    started = timer.start("ollama_texto")
     selection = select_clips(
         client, transcript, settings, chunk_chars=args.chunk_chars, style=effective_style,
         min_words=args.min_clip_words, policy=policy, cache=cache,
@@ -624,7 +663,7 @@ def _run(
     vision_model: str | None = None
     vision_budget = RequestBudget(monotonic() + args.vision_budget)
     if selection.model_ready and not args.no_vision:
-        started = timer.start()
+        started = timer.start("vision_model_check")
         try:
             vision_model = find_vision_model(client, args.vision_model, budget=vision_budget)
         except ClipError as exc:
@@ -635,7 +674,7 @@ def _run(
             warnings.append("Se pidió --vision pero no se encontró un modelo multimodal compatible en Ollama.")
         timer.mark("vision_model_check", started)
 
-    started = timer.start()
+    started = timer.start("vision_llm")
     candidates = refine_candidates(
         client,
         vision_model,
@@ -655,8 +694,9 @@ def _run(
     editorial_style = summary.get("estilo_aplicado", effective_style) if effective_style == "auto" else effective_style
     candidates = reconcile_visual(
         candidates, selection, transcript, settings, style=editorial_style, min_words=args.min_clip_words,
+        telemetry=timer.telemetry,
     )
-    started = timer.start()
+    started = timer.start("editorial")
     candidates = apply_editorial(
         client, candidates, transcript, editorial_style, cache=cache,
         budget=RequestBudget(monotonic() + args.editorial_budget), enabled=not args.no_editorial, warnings=warnings,
@@ -670,14 +710,16 @@ def _run(
         if "FALLBACK_CALIDAD" in clip.reason:
             warnings.append("FALLBACK_CALIDAD: ningún clip superó el filtro; revisar antes de publicar.")
             print(warnings[-1])
+            timer.telemetry.event("fallback", "visual_validation", reason="quality_gate", unit=("clip", str(rank)))
 
     render_dir = Path(args.render_dir).expanduser().resolve() if args.render_dir else None
     render_transcripts = [transcript for _ in candidates]
     if render_dir and not args.no_polish_subtitles and not selection.model_ready:
         warnings.append("RESULTADO_DEGRADADO: se conservaron los subtítulos originales sin Ollama.")
+        timer.telemetry.event("fallback", "subtitles", reason="not_applicable", count=len(candidates))
     if render_dir and not args.no_polish_subtitles and selection.model_ready:
         print("Corrigiendo subtítulos por clip con Ollama...")
-        started = timer.start()
+        started = timer.start("subtitle_polish")
         budget = RequestBudget(monotonic() + args.subtitles_budget)
         identity = client.cache_identity("subtitles") if cache.root is not None else None
         transcript_key = fingerprint(asdict(transcript)) if identity is not None else None
@@ -693,6 +735,7 @@ def _run(
                     warnings.append("Se ignoró un checkpoint de subtítulos inválido.")
             if not budget.available():
                 warnings.append("RESULTADO_DEGRADADO: presupuesto de subtítulos agotado. Se conservó el texto original.")
+                timer.telemetry.event("fallback", "subtitles", reason="bounded_time", count=len(candidates) - index)
                 break
             polished = polish_clip_subtitles(client, transcript, clip.start, clip.end, warnings=warnings, budget=budget)
             render_transcripts[index] = polished
@@ -705,7 +748,7 @@ def _run(
     render_details: list[dict[str, float]] = []
     if render_dir:
         render_dir.mkdir(parents=True, exist_ok=True)
-        started = timer.start()
+        started = timer.start("render_total")
         shared = {
             "version": 1, "video": cache.video_sha, "audio": audio_inputs, "fps": source_fps,
             "encoder": encoder, "encoder_device": str(encoder_device), "native_vertical": native_vertical,
@@ -735,6 +778,7 @@ def _run(
             if reusable:
                 print(f"Checkpoint de render reutilizado para clip_{index:02d}")
                 results[index] = saved["result"]
+                timer.telemetry.clip(index, "reused", saved["result"][3])
             else:
                 jobs.append((index, clip, clip_transcript, key))
         if jobs:
@@ -742,6 +786,14 @@ def _run(
             wav = prepared_audio()
 
             def render_job(index, clip, clip_transcript, key):
+                print(f"Render de clip {index}/{len(candidates)}")
+                try:
+                    return publish_render(index, clip, clip_transcript, key)
+                except BaseException as exc:
+                    timer.telemetry.clip(index, "cancelled" if isinstance(exc, KeyboardInterrupt) else "failed")
+                    raise
+
+            def publish_render(index, clip, clip_transcript, key):
                 with tempfile.TemporaryDirectory(prefix=f".clip_{index:02d}.", dir=render_dir) as staging_dir:
                     staging = Path(staging_dir)
                     result = _render_one_clip(
@@ -751,6 +803,7 @@ def _run(
                     hashes = render_manifest(staging, index, clip.end - clip.start)
                     publish_clip(staging, render_dir, index)
                     cache.put("render", key, {"files": hashes, "result": result})
+                    timer.telemetry.clip(index, "complete", result[3])
                     return result
 
             with ThreadPoolExecutor(max_workers=2) as executor:
@@ -769,6 +822,7 @@ def _run(
                     atomic_json(meta, clip_metadata(clip, index, source_url))
                 if cache.root is not None:
                     cache.put("export", export_key, {"txt": file_hash(txt), "json": file_hash(meta)})
+                timer.telemetry.event("export", "export", unit=("clip", str(index)))
             crop, framing_mode, clip_warnings, clip_timings = results[index]
             crops.append(crop)
             framing_modes.append(framing_mode)
@@ -800,8 +854,9 @@ def _run(
         render_details=render_details,
     )
     output_path = Path(args.output).expanduser().resolve()
-    started = timer.start()
+    started = timer.start("json_output")
     atomic_json(output_path, output)
+    timer.telemetry.event("export", "json_output")
     timer.mark("json_output", started)
     print(f"Listo: {output_path} ({len(candidates)} clips)")
     for index, clip in enumerate(candidates, start=1):
