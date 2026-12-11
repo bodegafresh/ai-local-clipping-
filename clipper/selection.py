@@ -14,6 +14,7 @@ from .checkpoints import Checkpoints, fingerprint
 from .inference import InferenceError, InferenceErrorKind, RequestBudget
 from .ollama import OllamaClient, _resolve_style, chunk_transcript, selection_duration_guidance, style_prompt
 from .telemetry import RunTelemetry, inference_scope
+from .social.feedback import selector_hint
 from .schema import (
     ClipCandidate,
     ClipSettings,
@@ -294,6 +295,7 @@ class _Selection:
     def __init__(
         self, client: OllamaClient, transcript: Transcript, settings: ClipSettings, style: str,
         sleeper: Callable[[float], None], cache: Checkpoints | None,
+        feedback: tuple[dict, dict] | None = None,
     ) -> None:
         self.client = client
         self.transcript = transcript
@@ -301,6 +303,7 @@ class _Selection:
         self.style = style
         self.sleeper = sleeper
         self.cache = cache
+        self.feedback = feedback
         self.transcript_key = fingerprint(asdict(transcript)) if cache is not None and cache.root is not None else None
         self.telemetry = client.telemetry
         self.warnings: list[str] = []
@@ -348,6 +351,8 @@ class _Selection:
             "version": 3, "model": identity, "style": self.style, "settings": asdict(settings),
             "source": self.cache.video_sha,
             "transcript": self.transcript_key, "block": asdict(block),
+            **({"feedback": self.feedback[1]} if self.feedback and selector_hint(
+                self.feedback[0], settings.min_duration, settings.max_duration) else {}),
         }
 
     def process(self, block: TranscriptBlock, settings: ClipSettings, budget: RequestBudget, depth: int = 0) -> None:
@@ -377,6 +382,10 @@ class _Selection:
             piece = Transcript(list(block.segments), self.transcript.language, self.transcript.duration)
             current = replace(settings, clip_count=max(1, settings.clip_count // 2)) if repair else settings
             prompt = _selector_prompt(block, current, self.style, self.transcript.language)
+            if self.feedback:
+                hint = selector_hint(self.feedback[0], current.min_duration, current.max_duration)
+                if hint:
+                    prompt = hint + "\n" + prompt
             if repair:
                 prompt = "Devuelve solo un objeto JSON completo con todas las claves requeridas.\n" + prompt
             try:
@@ -487,11 +496,12 @@ def select_clips(
     clock: Callable[[], float] = monotonic,
     sleeper: Callable[[float], None] = sleep,
     cache: Checkpoints | None = None,
+    feedback: tuple[dict, dict] | None = None,
 ) -> SelectionResult:
     deadline = clock() + policy.seconds
     overlap = min(15.0, settings.max_duration / 2) if overlap_seconds is None else validate_overlap(overlap_seconds)
     blocks = plan_blocks(transcript, chunk_chars, overlap_seconds=overlap)
-    selection = _Selection(client, transcript, settings, style, sleeper, cache)
+    selection = _Selection(client, transcript, settings, style, sleeper, cache, feedback)
     if client.telemetry is not None:
         client.telemetry.event("block_planned", "selection", count=len(blocks))
     discovery = RequestBudget(min(deadline, clock() + 15), remaining_requests=6, clock=clock)

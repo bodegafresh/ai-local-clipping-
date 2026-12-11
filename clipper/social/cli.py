@@ -81,6 +81,26 @@ def parser():
     result.add_argument("id")
     result.add_argument("--window", default="24h")
     experiment.add_parser("list")
+    analyst = commands.add_parser("analyze", help="Interpreta estadísticas agregadas con Ollama local")
+    analyst.add_argument("--account-id", required=True)
+    analyst.add_argument("--window", default="24h")
+    analyst.add_argument("--group-by", choices=DIMENSIONS)
+    analyst.add_argument("--host")
+    analyst.add_argument("--model")
+    analyst.add_argument("--offline", action="store_true")
+    analyst.add_argument("--telemetry", type=Path, help="Guarda un informe de inferencia sin datos de publicaciones")
+    feedback = commands.add_parser("feedback", help="Gestiona perfiles con revisión humana")
+    workflow = feedback.add_subparsers(dest="action", required=True)
+    workflow.add_parser("list")
+    draft = workflow.add_parser("draft")
+    draft.add_argument("--file", required=True, type=Path)
+    draft.add_argument("--revise", help="ID del perfil cuya versión nueva se desea redactar")
+    for action in ("review", "approve", "activate", "retire", "export"):
+        human = workflow.add_parser(action)
+        human.add_argument("id")
+        human.add_argument("--version", type=int)
+    dashboard = commands.add_parser("dashboard", help="Sirve un panel local en loopback")
+    dashboard.add_argument("--port", type=int, default=8765)
     return root
 
 
@@ -92,7 +112,41 @@ def dispatch(args, repo):
         return {"backup": str(args.destination)}
     if args.command == "sync" or (args.command == "account" and args.action in {"secret", "connect", "disconnect"}):
         return online(args, repo)
+    if args.command == "dashboard":
+        from .dashboard import serve
+        serve(repo, args.port)
+        return None
+    if args.command == "analyze":
+        from ..checkpoints import atomic_json
+        from .analyst import analyze, save_analysis
+        with repo.connect() as db:
+            if db.execute("SELECT 1 FROM accounts WHERE id=?", (args.account_id,)).fetchone() is None:
+                raise SocialError("Cuenta desconocida")
+            data = report(db, parse_window(args.window), account_id=args.account_id, dimension=args.group_by)
+        result = analyze(data, host=args.host, model=args.model, offline=args.offline)
+        with repo.connect() as db:
+            result["recommendation_id"] = save_analysis(db, args.account_id, result)
+        if args.telemetry:
+            path = args.telemetry.expanduser().resolve()
+            if path == repo.path:
+                raise SocialError("El informe debe escribirse fuera de la base")
+            atomic_json(path, result["telemetry"])
+        return result
     with repo.connect() as db:
+        if args.command == "feedback":
+            from .feedback import create_profile, get_profile, list_profiles, load_active, transition
+            if args.action == "list":
+                return list_profiles(db)
+            if args.action == "draft":
+                db.execute("BEGIN IMMEDIATE")
+                spec = read_json(args.file)
+                return create_profile(db, {**spec, "revise": bool(args.revise)}, profile_id=args.revise)
+            if args.action == "export":
+                item = get_profile(db, args.id, args.version)
+                load_active(item)
+                return item
+            target = {"review": "reviewed", "approve": "approved", "activate": "active", "retire": "retired"}
+            return transition(db, args.id, target[args.action], args.version)
         if args.command in {"export", "report"}:
             data = report(db, parse_window(args.window), account_id=args.account_id, dimension=args.group_by)
             if args.command == "export" and args.format == "csv":

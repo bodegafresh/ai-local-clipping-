@@ -11,6 +11,7 @@ from .checkpoints import Checkpoints, fingerprint
 from .inference import InferenceError, InferenceErrorKind, RequestBudget
 from .ollama import OllamaClient, SOCIAL_RULES
 from .telemetry import inference_scope
+from .social.feedback import editorial_hint
 from .schema import ClipCandidate, Transcript, sanitize_candidate, sanitize_social_copy
 
 EDITORIAL_SYSTEM = (
@@ -106,6 +107,7 @@ class EditorialCopy:
 def apply_editorial(
     client: OllamaClient, candidates: list[ClipCandidate], transcript: Transcript, style: str,
     *, cache: Checkpoints, budget: RequestBudget, enabled: bool, warnings: list[str],
+    feedback: tuple[dict, dict] | None = None,
 ) -> list[ClipCandidate]:
     model = client.text_models["editorial"]
     if enabled:
@@ -119,6 +121,7 @@ def apply_editorial(
             enabled = False
 
     identity = client.cache_identity("editorial") if enabled and cache.root is not None else None
+    hint = editorial_hint(feedback[0]) if feedback else ""
     edited = []
     for index, clip in enumerate(candidates, 1):
         source = transcript.text_for_range(clip.start, clip.end)
@@ -126,6 +129,8 @@ def apply_editorial(
         excerpt = re.sub(r"\[(?:PAUSA [0-9.]+s|ÉNFASIS ALTO|REACCIÓN/RISAS)\]", "", source).strip()[:3400]
         key = {"version": 1, "model": identity, "style": style, "extract": fingerprint(excerpt),
                "range": (clip.start, clip.end)}
+        if hint and feedback:
+            key["feedback"] = feedback[1]
         copy = None
         saved = cache.get("editorial", key) if identity is not None else None
         if saved is not None:
@@ -142,7 +147,8 @@ def apply_editorial(
                             print(f"Ollama editorial: clip {index}/{len(candidates)}")
                         raw = client.generate(
                             json.dumps({"style": style, "extract": excerpt}, ensure_ascii=False),
-                            role="editorial", system=EDITORIAL_SYSTEM, response_format=EDITORIAL_FORMAT, budget=budget,
+                            role="editorial", system=EDITORIAL_SYSTEM + (" " + hint if hint else ""),
+                            response_format=EDITORIAL_FORMAT, budget=budget,
                         )
                     copy = EditorialCopy.from_response(raw, excerpt, style)
                     if identity is not None:
