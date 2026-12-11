@@ -15,9 +15,10 @@ voice = ["demucs>=4.0.0,<4.1", "deepfilternet>=0.5.6"]
 
 [project.scripts]
 clips = "clipper.cli:main"
+clips-social = "clipper.social.cli:main"
 
-[tool.setuptools]
-packages = ["clipper"]
+[tool.setuptools.packages.find]
+include = ["clipper", "clipper.*"]
 
 [tool.ruff]
 target-version = "py310"

@@ -212,6 +212,7 @@ class OllamaClient:
         overrides: Mapping[str, Any] | None = None,
         on_metrics: Callable[[InferenceMetrics], None] | None = None,
         telemetry: RunTelemetry | None = None,
+        extra_roles: tuple[str, ...] = (),
     ) -> None:
         raw_host = host or os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
         if not raw_host.startswith(("http://", "https://")):
@@ -221,10 +222,10 @@ class OllamaClient:
         effective = dict(overrides or {})
         if timeout is not None:
             effective["timeout"] = timeout
-        self.profiles = resolve_profiles(os.environ, effective)
+        self.profiles = resolve_profiles(os.environ, effective, extra_roles=extra_roles)
         self.text_models = {
             role: os.environ.get(f"CLIPS_OLLAMA_{role.upper()}_MODEL") or self.model
-            for role in ("editorial", "subtitles")
+            for role in ("editorial", "subtitles", *extra_roles)
         }
         self.timeout = self.profiles["selector"].timeout
         self.transport = OllamaTransport(self.host)
@@ -301,6 +302,10 @@ class OllamaClient:
         if known in models:
             return known, models[known]
         return model, None
+
+    def known_model_digest(self, model: str | None) -> str | None:
+        """Return the digest from a model inventory already fetched by this run."""
+        return self._model_key(model)[1] if model else None
 
     def cache_identity(self, role: str, model: str | None = None) -> dict[str, Any] | None:
         name, digest = self._model_key(model or self.text_models.get(role, self.model))

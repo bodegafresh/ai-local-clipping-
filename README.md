@@ -229,6 +229,20 @@ Consulta los [perfiles de comparación para Fedora](benchmarks/README.md#compara
 }
 ```
 
+## B09 · Analítica social local
+
+`clips-social` importa ejecuciones, asocia publicaciones a versiones de clips y conserva métricas observadas en SQLite. Incluye comparaciones por antigüedad, experimentos, dashboard local y un flujo de feedback con aprobación humana. TikTok y Ollama son integraciones opcionales.
+
+```bash
+clips-social init
+clips-social import --clips ./clips.json
+clips-social metrics import --file docs/b09/metrics.example.csv
+clips-social report --window 24h
+clips-social dashboard
+```
+
+Consulta la [guía operativa B09](docs/b09/README.md) para OAuth, Fedora, plantillas, restricciones de las métricas y perfiles de feedback.
+
 ## Pruebas
 
 ```bash

@@ -148,6 +148,7 @@ INFERENCE_DEFAULTS = {
     "editorial": InferenceProfile(num_predict=768),
     "vision": InferenceProfile(num_ctx=8192, num_predict=768, temperature=0.1),
     "subtitles": InferenceProfile(num_predict=1024, temperature=0.1),
+    "social_analyst": InferenceProfile(timeout=90, num_ctx=8192, num_predict=1536, temperature=0.2, thinking="auto"),
 }
 PROFILE_FIELDS = {
     "timeout": float,
@@ -162,10 +163,12 @@ PROFILE_FIELDS = {
 
 
 def resolve_profiles(
-    env: Mapping[str, str], overrides: Mapping[str, Any]
+    env: Mapping[str, str], overrides: Mapping[str, Any], *, extra_roles: tuple[str, ...] = ()
 ) -> dict[str, InferenceProfile]:
     profiles = {}
     for role, defaults in INFERENCE_DEFAULTS.items():
+        if role == "social_analyst" and role not in extra_roles:
+            continue
         values = {}
         try:
             for field, convert in PROFILE_FIELDS.items():

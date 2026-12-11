@@ -18,7 +18,7 @@ from .audio_enrich import enrich_transcript_with_audio
 from .checkpoints import (
     DEPENDENCIES, Checkpoints, atomic_json, atomic_write, default_cache_dir, destination_lock, file_hash, fingerprint,
 )
-from .editorial import apply_editorial
+from .editorial import EDITORIAL_SYSTEM, apply_editorial
 from .framing import find_speaker_crop
 from .inference import PROFILE_FIELDS, InferenceError, InferenceMetrics, RequestBudget
 from .media import (
@@ -45,7 +45,9 @@ from .media_checkpoints import (
 )
 from .ollama import OllamaClient, polish_clip_subtitles
 from .resources import snapshot_resources
-from .selection import RecoveryPolicy, reconcile_visual, select_clips, validate_overlap, validate_seconds
+from .selection import SELECTOR_SYSTEM, RecoveryPolicy, reconcile_visual, select_clips, validate_overlap, validate_seconds
+from .social.feedback import load_active
+from .social.models import SocialError
 from .schema import (
     ClipError,
     ClipSettings,
@@ -118,6 +120,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("-o", "--output", default="clips.json", help="Archivo JSON de salida")
     parser.add_argument("--clips", type=int, default=5, help="Número máximo de clips")
+    parser.add_argument("--feedback-profile", type=Path, help="Perfil editorial activo aprobado en clips-social")
     parser.add_argument("--min-duration", type=float, default=None, help="Duración mínima de cada clip en segundos (gaming: 20)")
     parser.add_argument("--max-duration", type=float, default=None, help="Duración máxima de cada clip en segundos (gaming: 42)")
     parser.add_argument("--whisper-model", default="medium", help="Modelo de Whisper (tiny, base, small, medium, large-v3)")
@@ -502,6 +505,16 @@ def _run(
     except ValueError as exc:
         raise ClipError(str(exc)) from exc
 
+    feedback = None
+    if args.feedback_profile:
+        try:
+            feedback = load_active(json.loads(args.feedback_profile.expanduser().read_text(encoding="utf-8")))
+        except SocialError as exc:
+            raise ClipError(str(exc)) from exc
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise ClipError("No se pudo leer el perfil de feedback") from exc
+        timer.telemetry.resources["feedback_profile"] = feedback[1]
+
     client = OllamaClient(
         args.ollama_host, args.ollama_model,
         overrides={field: getattr(args, f"ollama_{field}") for field in PROFILE_FIELDS},
@@ -679,7 +692,7 @@ def _run(
     selection = select_clips(
         client, transcript, settings, chunk_chars=args.chunk_chars,
         overlap_seconds=args.chunk_overlap_seconds, style=effective_style,
-        min_words=args.min_clip_words, policy=policy, cache=cache,
+        min_words=args.min_clip_words, policy=policy, cache=cache, feedback=feedback,
     )
     timer.record("ollama_model_check", selection.model_check_seconds)
     timer.mark("ollama_texto", started + selection.model_check_seconds)
@@ -743,6 +756,7 @@ def _run(
     candidates = apply_editorial(
         client, candidates, transcript, editorial_style, cache=cache,
         budget=RequestBudget(monotonic() + args.editorial_budget), enabled=not args.no_editorial, warnings=warnings,
+        feedback=feedback,
     )
     timer.mark("editorial", started)
     for warning in warnings[selection_warnings_end:]:
@@ -916,6 +930,42 @@ def _run(
         timings=timer.times,
         render_details=render_details,
     )
+    try:
+        package_version = version("ai-local-clipping")
+    except PackageNotFoundError:
+        package_version = None
+    from . import editorial as editorial_module, selection as selection_module, vision as vision_module
+    build_files = [Path(__file__), Path(selection_module.__file__), Path(editorial_module.__file__),
+                   Path(vision_module.__file__), Path(__file__).with_name("media.py"), Path(__file__).with_name("schema.py")]
+    pipeline_digest = fingerprint([file_hash(path) for path in build_files])
+    editorial_model = client.text_models["editorial"] if not args.no_editorial else None
+    prompt_hash = fingerprint({"selector": SELECTOR_SYSTEM, "editorial": EDITORIAL_SYSTEM,
+                               "pipeline": pipeline_digest, "feedback": feedback[1] if feedback else None})
+    output["trazabilidad"] = {
+        "run_id": timer.telemetry.run_id,
+        "source_hash": cache.video_sha or file_hash(video),
+        "pipeline_version": f"{package_version or 'local'}+{pipeline_digest[:12]}",
+        "editorial_model": editorial_model,
+        "configuration": {
+            "style": effective_style, "min_duration": min_duration, "max_duration": max_duration,
+            "framing": args.framing, "diagram_zoom": args.diagram_zoom, "split_webcam": args.split_webcam,
+            "enhance": enhance_mode, "audio_mode": audio_mode,
+            "encoder": encoder, "selector_model": client.model, "vision_model": vision_model,
+            "feedback": feedback[1] if feedback else None,
+        },
+    }
+    for row, clip in zip(output["clips"], candidates):
+        applied_editorial_model = editorial_model if clip.razonamiento_editorial else None
+        render_path = Path(row["archivo"]) if row["archivo"] else None
+        row["trazabilidad"] = {
+            "render_hash": file_hash(render_path) if render_path else None,
+            "features": {
+                "topic": clip.tags[0] if clip.tags else None,
+                "model": applied_editorial_model,
+                "model_digest": client.known_model_digest(applied_editorial_model),
+                "prompt_hash": prompt_hash,
+            },
+        }
     output_path = Path(args.output).expanduser().resolve()
     started = timer.start("json_output")
     atomic_json(output_path, output)

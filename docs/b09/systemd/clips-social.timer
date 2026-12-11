@@ -1,0 +1,11 @@
+[Unit]
+Description=Revisa las ventanas de observación de clips
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=5min
+Unit=clips-social.service
+
+[Install]
+WantedBy=timers.target

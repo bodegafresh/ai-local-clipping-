@@ -1,0 +1,12 @@
+{
+  "account_id": "REEMPLAZA_CON_EL_ID_LOCAL",
+  "evidence": ["REEMPLAZA_CON_LA_REFERENCIA_DE_LA_COHORTE"],
+  "sample_size": 3,
+  "expires_at": null,
+  "configuration": {
+    "topic_focus": "automation",
+    "preferred_duration": [32, 50],
+    "hook_mode": "problem",
+    "cta_mode": "community"
+  }
+}
