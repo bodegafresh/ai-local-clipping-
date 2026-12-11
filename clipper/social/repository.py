@@ -77,6 +77,9 @@ MIGRATIONS = (
         REFERENCES accounts(id) ON DELETE CASCADE, profile TEXT NOT NULL, PRIMARY KEY(id, version)
     );
     """,
+    """
+    ALTER TABLE collection_jobs ADD COLUMN skipped_at TEXT;
+    """,
 )
 
 
@@ -194,7 +197,7 @@ def save_publication(db, post):
     if stored:
         jobs = [CollectionJob(post.id, hours, utc(datetime.fromisoformat(stored) + timedelta(hours=hours)))
                 for hours in WINDOWS]
-        db.executemany("INSERT OR IGNORE INTO collection_jobs VALUES(?, ?, ?, NULL)",
+        db.executemany("INSERT OR IGNORE INTO collection_jobs(publication_id, hours, due_at) VALUES(?, ?, ?)",
                        [(job.publication_id, job.hours, job.due_at) for job in jobs])
     return post.id
 

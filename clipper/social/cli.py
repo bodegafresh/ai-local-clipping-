@@ -24,7 +24,21 @@ def parser():
     register.add_argument("platform", choices=PLATFORMS)
     register.add_argument("external_id")
     register.add_argument("--name")
+    secret = account.add_parser("secret", help="Guarda el secreto OAuth mediante una entrada oculta")
+    secret.add_argument("platform", choices=("tiktok",))
+    connect = account.add_parser("connect", help="Inicia autorización oficial en el navegador")
+    connect.add_argument("platform", choices=("tiktok",))
+    connect.add_argument("--stats", action="store_true", help="Solicita user.info.stats si fue aprobado")
+    disconnect = account.add_parser("disconnect", help="Revoca y elimina los datos de la cuenta local")
+    disconnect.add_argument("account_id")
+    disconnect.add_argument("--purge", required=True, action="store_true", help="Confirma la eliminación local")
+    disconnect.add_argument("--local-only", action="store_true", help="Omite la revocación remota")
     account.add_parser("status", help="Lista cuentas")
+    sync = commands.add_parser("sync", help="Recolecta métricas oficiales por cuenta")
+    sync.add_argument("--platform", choices=("tiktok",), default="tiktok")
+    sync.add_argument("--account-id")
+    sync.add_argument("--max-pages", type=int, choices=range(1, 51), metavar="1..50", default=10)
+    sync.add_argument("--scheduled", action="store_true", help="Aplica el intervalo mínimo de recolección")
     publications = commands.add_parser("publication", help="Gestiona publicaciones y asociaciones")
     publication = publications.add_subparsers(dest="action", required=True)
     register = publication.add_parser("register", help="Registra una publicación manual")
@@ -51,13 +65,16 @@ def dispatch(args, repo):
     if args.command == "backup":
         repo.backup(args.destination)
         return {"backup": str(args.destination)}
+    if args.command == "sync" or (args.command == "account" and args.action in {"secret", "connect", "disconnect"}):
+        return online(args, repo)
     with repo.connect() as db:
         if args.command == "import":
             return ingest_clips(db, args.clips)
         if args.command == "account":
             if args.action == "register":
                 return {"account_id": save_account(db, manual_account(args.platform, args.external_id, args.name))}
-            return rows(db, "SELECT id, platform, name, provider, scopes FROM accounts ORDER BY platform, id")
+            from .collector import account_status
+            return account_status(db)
         if args.command == "publication":
             if args.action == "register":
                 return {"publication_id": save_publication(db, manual_publication(args.account_id, vars(args)))}
@@ -68,6 +85,37 @@ def dispatch(args, repo):
             return ingest_metrics(db, args.file, mapping=read_json(args.mapping) if args.mapping else None,
                                   origin=args.origin)
     raise SocialError("Comando desconocido", "configuration")
+
+
+def online(args, repo):
+    from .collector import connect_account, disconnect, sync_account
+    from .tiktok import SecretStore, TikTokConfig
+
+    if args.command == "account":
+        if args.action == "secret":
+            SecretStore().configure_client(TikTokConfig.from_environment())
+            return {"saved": True}
+        if args.action == "connect":
+            return connect_account(repo, stats=args.stats)
+        return disconnect(repo, args.account_id, local_only=args.local_only)
+
+    with repo.connect() as db:
+        accounts = rows(db, "SELECT id FROM accounts WHERE provider='tiktok' AND (? IS NULL OR id=?)",
+                        (args.account_id, args.account_id))
+    if args.account_id and not accounts:
+        raise SocialError("Cuenta TikTok no conectada", "authorization")
+    result = []
+    for account in accounts:
+        try:
+            result.append(sync_account(repo, account["id"], max_pages=args.max_pages, force=not args.scheduled))
+        except SocialError as exc:
+            if args.account_id or len(accounts) == 1:
+                raise
+            result.append({"account_id": account["id"], "error_kind": exc.kind, "state": "failed"})
+    if any(item.get("state") == "failed" for item in result):
+        print(json.dumps(result, ensure_ascii=False), file=sys.stderr)
+        raise SocialError("Hubo fallos en la sincronización de una o más cuentas", "network")
+    return result
 
 
 def main(argv=None):
