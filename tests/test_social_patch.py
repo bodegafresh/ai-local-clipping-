@@ -12,14 +12,14 @@ from clipper.cli import _render_one_clip, build_parser
 from clipper.editorial import EditorialCopy
 from clipper.framing import find_speaker_crop
 from clipper.media import build_video_filter_complex, write_ass
-from clipper.ollama import selection_prompt
+from clipper.ollama import polish_clip_subtitles, selection_prompt
 from clipper.schema import (
     ClipCandidate, ClipSettings, Segment, Transcript, Word, ass_from_transcript, build_output,
     clip_metadata, filter_low_quality_candidates, heuristic_candidates, normalize_selection,
     sanitize_candidate, sanitize_social_copy, snap_clip_to_sentence_boundaries, write_clip_text,
 )
 from clipper.selection import SelectionResult, TranscriptBlock, _selector_prompt, reconcile_visual
-from clipper.vision import DiagramLayout, detect_layout_cv
+from clipper.vision import DiagramLayout, detect_layout_cv, is_valid_pip_webcam
 
 
 def candidate(start=60, end=80, score=50):
@@ -109,6 +109,22 @@ class SocialPatchTests(unittest.TestCase):
 
         valid = "¿Qué paso te tomaría más tiempo? Te leo 👇"
         self.assertEqual(sanitize_social_copy(valid, is_description=True), valid)
+
+    def test_subtitle_polish_requests_word_spacing_and_preserves_line_times(self):
+        transcript = Transcript([
+            Segment(0, 2, "Lo hice porrisa", [Word(0, 1, "Lo hice"), Word(1, 2, "porrisa")]),
+            Segment(2, 4, "Osea, aveces pasa"),
+        ])
+        client = Mock()
+        client.generate.return_value = {"lineas": ["Lo hice por risa", "O sea, a veces pasa"]}
+        corrected = polish_clip_subtitles(client, transcript, 0, 4)
+        prompt = client.generate.call_args.args[0]
+        for example in ('"porrisa" → "por risa"', '"aveces" → "a veces"', '"osea" → "o sea"'):
+            self.assertIn(example, prompt)
+        self.assertEqual([segment.text for segment in corrected.segments],
+                         ["Lo hice por risa", "O sea, a veces pasa"])
+        self.assertEqual([(segment.start, segment.end) for segment in corrected.segments], [(0, 2), (2, 4)])
+        self.assertEqual(corrected.segments[0].words, transcript.segments[0].words)
 
     def test_editorial_filters_finance_tags_using_clip_transcript(self):
         edited = EditorialCopy(
@@ -279,10 +295,11 @@ class PresentationFramingTests(unittest.TestCase):
         self.assertTrue(np.all(frames[:, 564, 540] > 10))  # Lit canvas between panels.
         self.assertTrue(np.any(frames[0, 1460:1680, :, 1] > 100))  # Captions are below the slide.
 
-    def classify(self, gray, faces=()):
+    def classify(self, gray, faces=(), *, faces_by_frame=None):
         image = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
         cascade = Mock()
         cascade.detectMultiScale.return_value = faces
+        cascade.detectMultiScale.side_effect = faces_by_frame
         with TemporaryDirectory() as tmp, patch("clipper.vision.run"), \
                 patch("clipper.vision.cv2.imread", return_value=image), \
                 patch("clipper.vision.load_face_cascade", return_value=cascade):
@@ -298,45 +315,67 @@ class PresentationFramingTests(unittest.TestCase):
         detected, _ = self.classify(slide)
         self.assertEqual(detected, DiagramLayout(True, self.ROI, "none"))
 
-    def test_small_pip_face_and_corner_border_fallback(self):
-        slide = np.full((540, 960), 24, np.uint8)
-        detected, cascade = self.classify(slide, [(772, 420, 45, 45)])
-        self.assertEqual(detected, DiagramLayout(True, self.ROI, "bottom-right"))
-        self.assertEqual(cascade.detectMultiScale.call_args.kwargs["minSize"], (33, 33))
-        self.assertEqual(cascade.detectMultiScale.call_args.kwargs["minNeighbors"], 3)
-        self.assertFalse(self.classify(slide)[0].has_diagram)
-        slide[400:, 672:] = 170
-        self.assertEqual(self.classify(slide)[0].webcam_corner, "bottom-right")
-        self.assertEqual(self.classify(slide[:, ::-1])[0].webcam_corner, "bottom-left")
-
-    def test_small_inset_pip_contour_without_haar_detection(self):
+    def test_small_corner_face_confirms_pip_but_graphic_alone_does_not(self):
         slide = np.full((540, 960), 24, np.uint8)
         cv2.rectangle(slide, (790, 420), (925, 500), 170, -1)
-        self.assertEqual(self.classify(slide)[0].webcam_corner, "bottom-right")
-        self.assertEqual(self.classify(slide[:, ::-1])[0].webcam_corner, "bottom-left")
-        self.assertEqual(self.classify(slide[::-1, :])[0].webcam_corner, "none")
+        detected, cascade = self.classify(slide, [(820, 425, 45, 45)])
+        self.assertEqual(detected, DiagramLayout(True, self.ROI, "bottom-right"))
+        self.assertEqual(cascade.detectMultiScale.call_args.kwargs["minSize"], (32, 32))
+        self.assertEqual(cascade.detectMultiScale.call_args.kwargs["minNeighbors"], 3)
+        self.assertNotIn("maxSize", cascade.detectMultiScale.call_args.kwargs)
+        self.assertEqual(self.classify(slide)[0], DiagramLayout(False, None))
+        self.assertEqual(self.classify(slide, [(820, 425, 28, 28)])[0].webcam_corner, "none")
 
-    def test_cli_defaults_to_bottom_right_for_diagrams_without_detected_webcam(self):
+    def test_pip_geometry_matches_corner_and_area_limits(self):
+        self.assertTrue(is_valid_pip_webcam((840, 455, 45, 45), 960, 540, "bottom-right"))
+        self.assertFalse(is_valid_pip_webcam((840, 455, 45, 45), 960, 540, "top-right"))
+        self.assertTrue(is_valid_pip_webcam((6, 6, 40, 50), 1000, 1000, "top-left"))
+        self.assertFalse(is_valid_pip_webcam((800, 750, 220, 250), 1000, 1000, "bottom-right"))
+        self.assertFalse(is_valid_pip_webcam((700, 780, 40, 50), 1000, 1000, "bottom-right"))
+
+    def test_full_camera_overrides_corner_face_and_graphics(self):
+        slide = np.full((540, 960), 24, np.uint8)
+        cv2.rectangle(slide, (720, 390), (925, 510), 170, -1)
+        corner_face = (820, 425, 45, 45)
+        for face in ((390, 220, 45, 45), (720, 300, 200, 150)):
+            with self.subTest(face=face):
+                layout, _ = self.classify(slide, (corner_face, face))
+                self.assertEqual(layout, DiagramLayout(False, None, is_full_camera=True))
+        layout, cascade = self.classify(slide, faces_by_frame=[(corner_face,), (), ((390, 220, 45, 45),)])
+        self.assertTrue(layout.is_full_camera)
+        self.assertEqual(layout.webcam_corner, "none")
+        self.assertEqual(cascade.detectMultiScale.call_count, 3)
+
+    def test_cli_never_uses_unconfirmed_webcam_even_with_model_hints(self):
         transcript = Transcript([Segment(60, 80, "Te muestro los pasos")])
-        for flags, native_vertical, expected_split in (
-            ([], False, True),
-            (["--split-webcam", "off"], False, False),
-            (["--no-vertical"], False, False),
-            ([], True, False),
+        for flags, layout, expected_corner, expected_roi, expected_framing in (
+            ([], DiagramLayout(True, self.ROI), "none", self.ROI, "fit"),
+            (["--split-webcam", "on"], DiagramLayout(True, self.ROI), "none", self.ROI, "fit"),
+            (["--split-webcam", "off"], DiagramLayout(True, self.ROI, "bottom-right"), "none", self.ROI, "fit"),
+            ([], DiagramLayout(True, self.ROI, "bottom-right"), "bottom-right", self.ROI, "fit"),
+            ([], DiagramLayout(False, None, is_full_camera=True), "none", None, "face"),
+            (["--diagram-zoom", "on", "--split-webcam", "on", "--framing", "fit"],
+             DiagramLayout(False, None, is_full_camera=True), "none", None, "face"),
         ):
-            with self.subTest(flags=flags, native_vertical=native_vertical), TemporaryDirectory() as tmp:
+            with self.subTest(flags=flags, layout=layout), TemporaryDirectory() as tmp:
+                clip = candidate()
+                clip.diagram_roi = self.ROI
+                clip.webcam_corner = "bottom-left"
                 args = build_parser().parse_args(["video.mp4", *flags])
                 directory = Path(tmp)
-                with patch("clipper.cli.detect_layout_cv", return_value=DiagramLayout(True, self.ROI)), \
-                        patch("clipper.cli.find_speaker_crop") as speaker, patch("clipper.cli.render_clip") as render:
+                with patch("clipper.cli.detect_layout_cv", return_value=layout) as detect, \
+                        patch("clipper.cli.find_speaker_crop", return_value=((120, 0, 300, 540), 0.8)) as speaker, \
+                        patch("clipper.cli.render_clip") as render:
                     _render_one_clip(
-                        args, 1, candidate(), Path("video.mp4"), transcript, directory, directory,
-                        "off", "auto", "libx264", None, None, 30, None, "auto", native_vertical,
+                        args, 1, clip, Path("video.mp4"), transcript, directory, directory,
+                        "off", "auto", "libx264", None, None, 30, None, "auto", False,
                     )
-                speaker.assert_not_called()
-                self.assertEqual(render.call_args.kwargs["split_webcam"], expected_split)
-                self.assertEqual(render.call_args.kwargs["webcam_corner"], "bottom-right" if expected_split else "none")
-                self.assertIsNone(render.call_args.kwargs["crop"])
+                detect.assert_called_once()
+                self.assertEqual(speaker.called, layout.is_full_camera)
+                self.assertEqual(render.call_args.kwargs["split_webcam"], expected_corner != "none")
+                self.assertEqual(render.call_args.kwargs["webcam_corner"], expected_corner)
+                self.assertEqual(render.call_args.kwargs["diagram_roi"], expected_roi)
+                self.assertEqual(render.call_args.kwargs["framing"], expected_framing)
 
     def test_corner_face_is_low_confidence_but_central_face_is_not(self):
         capture = Mock()

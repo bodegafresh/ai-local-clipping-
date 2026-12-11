@@ -21,6 +21,8 @@ from .schema import ClipCandidate, ClipError, ClipSettings, Transcript
 
 VISION_HINTS = ("qwen3-vl", "qwen2-vl", "minicpm-v", "llava", "vision", "vl")
 WEBCAM_CORNERS = {"bottom-right", "bottom-left", "top-right", "top-left", "none"}
+MIN_PIP_FACE_AREA = 0.002
+FULL_CAMERA_FACE_AREA = 0.055
 
 
 @dataclass
@@ -28,6 +30,7 @@ class DiagramLayout:
     has_diagram: bool
     roi: tuple[float, float, float, float] | None
     webcam_corner: str = "none"
+    is_full_camera: bool = False
 
 
 def parse_visual_layout(result: dict[str, Any]) -> DiagramLayout:
@@ -91,64 +94,40 @@ class VisualAssessment:
         )
 
 
-def _has_corner_pip(edges: np.ndarray) -> bool:
-    height, width = edges.shape
-    corner = edges[int(height * 0.65):, int(width * 0.65):]
-    contours = cv2.findContours(corner, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)[-2]
-    for contour in contours:
-        perimeter = cv2.arcLength(contour, True)
-        polygon = cv2.approxPolyDP(contour, 0.025 * perimeter, True)
-        if len(polygon) != 4 or not cv2.isContourConvex(polygon):
-            continue
-        x, y, w, h = cv2.boundingRect(polygon)
-        if (
-            w >= width * 0.08 and h >= height * 0.07
-            and 0.8 <= w / h <= 2.6
-            and x + w >= corner.shape[1] - width * 0.10
-            and y + h >= corner.shape[0] - height * 0.10
-            and cv2.contourArea(polygon) >= 0.85 * w * h
-        ):
-            return True
-    # A flush PiP can have only two visible borders, one along each inside edge.
-    top = corner[:int(height * 0.23), int(width * 0.07):]
-    left = corner[int(height * 0.07):, :int(width * 0.23)]
-    return (
-        np.any(np.count_nonzero(top, axis=1) >= width * 0.17)
-        and np.any(np.count_nonzero(left, axis=0) >= height * 0.13)
-    )
+def is_valid_pip_webcam(face: tuple[int, int, int, int], width: int, height: int, corner: str) -> bool:
+    """Check the face against the corner that the split-screen renderer crops."""
+    x, y, face_width, face_height = face
+    center_x = (x + face_width / 2) / width
+    center_y = (y + face_height / 2) / height
+    area = face_width * face_height / (width * height)
+    if not MIN_PIP_FACE_AREA <= area < FULL_CAMERA_FACE_AREA:
+        return False
+    if corner == "none" or corner not in WEBCAM_CORNERS:
+        return False
+    vertical, horizontal = corner.split("-")
+    inside_x = center_x < 0.28 if horizontal == "left" else center_x > 0.72
+    inside_y = center_y < 0.26 if vertical == "top" else center_y > 0.74
+    return inside_x and inside_y
 
 
-def _detect_webcam_corner(gray: np.ndarray, edges: np.ndarray | None = None) -> str:
-    height, width = gray.shape[:2]
-    cascade = load_face_cascade()
-    min_size = max(28, int(width * 0.035))
-    faces = () if cascade is None else cascade.detectMultiScale(
-        gray,
-        scaleFactor=1.1,
-        minNeighbors=3,
-        minSize=(min_size, min_size),
-        maxSize=(int(width * 0.35), int(height * 0.40)),
-    )
-    for x, y, face_width, face_height in sorted(faces, key=lambda face: face[2] * face[3], reverse=True):
-        if face_width * face_height >= width * height * 0.045:
-            continue
-        center_x = (x + face_width / 2) / width
-        center_y = (y + face_height / 2) / height
-        if center_x > 0.62 and center_y > 0.58:
-            return "bottom-right"
-        if center_x < 0.38 and center_y > 0.58:
-            return "bottom-left"
-        if center_x > 0.62 and center_y < 0.42:
-            return "top-right"
-        if center_x < 0.38 and center_y < 0.42:
-            return "top-left"
-    if edges is None:
-        edges = cv2.Canny(gray, 60, 160)
-    if _has_corner_pip(edges):
-        return "bottom-right"
-    if _has_corner_pip(edges[:, ::-1]):
-        return "bottom-left"
-    return "none"
+def _classify_camera(gray: np.ndarray, cascade: Any | None) -> tuple[str, bool]:
+    if cascade is None:
+        return "none", False
+    height, width = gray.shape
+    min_size = max(24, math.floor(math.sqrt(width * height * MIN_PIP_FACE_AREA)))
+    faces = cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=3, minSize=(min_size, min_size))
+    webcam_corner = "none"
+    for x, y, w, h in sorted(faces, key=lambda face: int(face[2]) * int(face[3]), reverse=True):
+        center_x = (x + w / 2) / width
+        area = int(w) * int(h) / (width * height)
+        if area >= FULL_CAMERA_FACE_AREA or 0.28 <= center_x <= 0.72:
+            return "none", True
+        horizontal = "left" if center_x < 0.28 else "right"
+        vertical = "top" if y + h / 2 < height / 2 else "bottom"
+        corner = f"{vertical}-{horizontal}"
+        if webcam_corner == "none" and is_valid_pip_webcam((x, y, w, h), width, height, corner):
+            webcam_corner = corner
+    return webcam_corner, False
 
 
 def detect_layout_cv(
@@ -159,31 +138,43 @@ def detect_layout_cv(
     index: int,
 ) -> DiagramLayout:
     workdir.mkdir(parents=True, exist_ok=True)
-    moment = start + min(2.0, max(0.0, (end - start) / 2))
-    frame = workdir / f"clip_{index:02d}_diagrama.png"
-    run(
-        [
-            "ffmpeg",
-            "-nostdin",
-            "-y",
-            "-loglevel",
-            "error",
-            "-ss",
-            f"{moment:.3f}",
-            "-i",
-            str(video),
-            "-frames:v",
-            "1",
-            "-vf",
-            "scale=960:-2",
-            str(frame),
-        ],
-        description=f"diagram frame {index}",
-    )
-    image = cv2.imread(str(frame))
-    if image is None:
-        return DiagramLayout(False, None, "none")
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    duration = max(0.0, end - start)
+    moments = dict.fromkeys((
+        start + min(2.0, duration / 4),
+        start + duration / 2,
+        end - min(1.5, duration / 4),
+    ))
+    cascade = load_face_cascade()
+    gray = None
+    confirmed_corners = set()
+    for sample, moment in enumerate(moments, 1):
+        frame = workdir / f"clip_{index:02d}_diagrama_{sample}.png"
+        run(
+            [
+                "ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-ss", f"{moment:.3f}",
+                "-i", str(video), "-frames:v", "1", "-vf", "scale=960:-2", str(frame),
+            ],
+            description=f"diagram frame {index}.{sample}",
+        )
+        image = cv2.imread(str(frame))
+        if image is None:
+            continue
+        sample_gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        corner, is_full_camera = _classify_camera(sample_gray, cascade)
+        if is_full_camera:
+            return DiagramLayout(False, None, is_full_camera=True)
+        if corner != "none":
+            confirmed_corners.add(corner)
+        if gray is None:
+            gray = sample_gray
+        if cascade is None:
+            break
+
+    if gray is None:
+        return DiagramLayout(False, None)
+    webcam_corner = next(iter(confirmed_corners)) if len(confirmed_corners) == 1 else "none"
+    if webcam_corner != "none":
+        return DiagramLayout(True, (0.04, 0.14, 0.92, 0.68), webcam_corner)
     edges = cv2.Canny(gray, 60, 160)
     height, width = gray.shape[:2]
     contours = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[-2]
@@ -205,18 +196,17 @@ def detect_layout_cv(
     # and broad tonal changes typical of live footage.
     background = cv2.medianBlur(gray[rows, columns], 15).astype(np.int16)
     uniform_background = np.mean(np.abs(background - np.median(background)) <= 12) >= 0.72
-    webcam_corner = _detect_webcam_corner(gray, edges)
-    if webcam_corner != "none" or (len(rectangles) < 3 and density > 0.022 and uniform_background):
-        return DiagramLayout(True, (0.04, 0.14, 0.92, 0.68), webcam_corner)
+    if len(rectangles) < 3 and density > 0.022 and uniform_background:
+        return DiagramLayout(True, (0.04, 0.14, 0.92, 0.68))
     if len(rectangles) < 3:
-        return DiagramLayout(False, None, webcam_corner)
+        return DiagramLayout(False, None)
     x0 = min(x for x, _, _, _ in rectangles)
     y0 = min(y for _, y, _, _ in rectangles)
     x1 = max(x + w for x, _, w, _ in rectangles)
     y1 = max(y + h for _, y, _, h in rectangles)
     roi = (round(x0 / width, 4), round(y0 / height, 4),
            round((x1 - x0) / width, 4), round((y1 - y0) / height, 4))
-    return DiagramLayout(True, roi, webcam_corner)
+    return DiagramLayout(True, roi)
 
 
 def find_vision_model(

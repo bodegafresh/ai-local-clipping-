@@ -289,36 +289,32 @@ def _render_one_clip(
     diagram_enabled = presentation_allowed and (
         args.diagram_zoom == "on" or (args.diagram_zoom == "auto" and auto_layout)
     )
-    detect_webcam = presentation_allowed and (
+    webcam_enabled = presentation_allowed and (
         args.split_webcam == "on" or (args.split_webcam == "auto" and auto_layout)
     )
     srt_path = render_dir / f"clip_{index:02d}.srt"
     ass_path = render_dir / f"clip_{index:02d}.ass"
     viral_fx = args.viral_fx == "on"
-    diagram_roi = clip.diagram_roi
-    webcam_corner = clip.webcam_corner or "none"
+    diagram_roi = clip.diagram_roi if diagram_enabled else None
+    webcam_corner = "none"
+    is_full_camera = False
     started = perf_counter()
-    if not diagram_enabled:
-        diagram_roi = None
-    if not detect_webcam:
-        webcam_corner = "none"
-    if (diagram_enabled and diagram_roi is None) or (detect_webcam and webcam_corner == "none"):
+    if diagram_enabled or webcam_enabled:
         layout = detect_layout_cv(video, clip.start, clip.end, workdir / "diagramas", index)
-        if diagram_enabled and diagram_roi is None and layout.has_diagram:
-            diagram_roi = layout.roi
-        if detect_webcam and webcam_corner == "none":
-            webcam_corner = layout.webcam_corner
+        is_full_camera = layout.is_full_camera
+        if is_full_camera:
+            diagram_roi = None
+        else:
+            if diagram_enabled and diagram_roi is None:
+                diagram_roi = layout.roi
+            if webcam_enabled:
+                webcam_corner = layout.webcam_corner
     timings["layout_cv"] = round(perf_counter() - started, 3)
-    if diagram_enabled and args.diagram_zoom == "on" and diagram_roi is None:
+    if diagram_enabled and args.diagram_zoom == "on" and diagram_roi is None and not is_full_camera:
         diagram_roi = (0.04, 0.14, 0.92, 0.68)
     if diagram_roi and args.diagram_zoom == "auto":
         local_warnings.append(f"Diagrama detectado en clip_{index:02d}; se aplicó Pan & Scan.")
-    split_webcam = detect_webcam and (
-        args.split_webcam == "on"
-        or (args.split_webcam == "auto" and (diagram_roi is not None or webcam_corner != "none"))
-    )
-    if split_webcam and webcam_corner == "none":
-        webcam_corner = "bottom-right"
+    split_webcam = webcam_corner != "none"
     presentation_layout = bool(diagram_roi or split_webcam)
 
     crop = None
@@ -329,16 +325,16 @@ def _render_one_clip(
         framing_mode = "center"
     elif presentation_layout:
         framing_mode = "fit"
-    elif vertical and args.framing in {"auto", "face"}:
+    elif vertical and (args.framing in {"auto", "face"} or (is_full_camera and args.framing == "fit")):
         detection = find_speaker_crop(video, clip.start, clip.end)
-        if detection:
-            crop, confidence = detection
-            if args.framing == "auto" and confidence < 0.25:
-                crop = None
-                framing_mode = "fit"
+        if detection and (args.framing == "face" or detection[1] >= 0.25):
+            crop = detection[0]
+            if is_full_camera:
+                framing_mode = "face"
         else:
-            framing_mode = "fit"
-            local_warnings.append(f"No se detectó rostro en clip_{index:02d}. Se usó encuadre completo.")
+            framing_mode = "center" if is_full_camera else "fit"
+            if detection is None:
+                local_warnings.append(f"No se pudo encuadrar el rostro en clip_{index:02d}; se usó {framing_mode}.")
     timings["face"] = round(perf_counter() - started, 3)
 
     emphasis, pauses = viral_highlight_times(transcript, clip.start, clip.end)
@@ -787,7 +783,7 @@ def _run(
         identity = client.cache_identity("subtitles") if cache.root is not None else None
         transcript_key = fingerprint(asdict(transcript)) if identity is not None else None
         for index, clip in enumerate(candidates):
-            key = {"version": 1, "model": identity, "transcript": transcript_key, "start": clip.start, "end": clip.end}
+            key = {"version": 2, "model": identity, "transcript": transcript_key, "start": clip.start, "end": clip.end}
             cached = cache.get("subtitles", key) if identity is not None else None
             if cached is not None:
                 try:
@@ -814,7 +810,7 @@ def _run(
         render_dir.mkdir(parents=True, exist_ok=True)
         started = timer.start("render_total")
         shared = {
-            "version": 4, "video": cache.video_sha, "audio": audio_inputs, "fps": source_fps,
+            "version": 5, "video": cache.video_sha, "audio": audio_inputs, "fps": source_fps,
             "encoder": encoder, "encoder_device": str(encoder_device), "native_vertical": native_vertical,
             "opencv": _package_versions("opencv-python", "opencv-python-headless", "opencv-contrib-python",
                                         "opencv-contrib-python-headless")
