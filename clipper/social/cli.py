@@ -1,9 +1,11 @@
 import argparse
+import csv
 import json
 from pathlib import Path
 import sqlite3
 import sys
 
+from .analytics import DIMENSIONS, account_history, assign_experiment, create_experiment, experiment_result, parse_window, post_history, report
 from .importer import ingest_clips, ingest_metrics, manual_account, manual_publication, read_json, suggestions
 from .models import PLATFORMS, SocialError
 from .repository import Repository, default_database, link, rows, save_account, save_publication
@@ -56,6 +58,29 @@ def parser():
     load.add_argument("--file", required=True, type=Path)
     load.add_argument("--mapping", type=Path, help="JSON de campos canónicos a encabezados oficiales")
     load.add_argument("--origin", choices=("manual", "official_export"), default="manual")
+    for command in ("report", "export"):
+        action = commands.add_parser(command, help="Compara observaciones de antigüedad equivalente")
+        action.add_argument("--window", default="24h")
+        action.add_argument("--account-id")
+        action.add_argument("--group-by", choices=DIMENSIONS)
+        if command == "export":
+            action.add_argument("--format", choices=("csv", "json"), required=True)
+    history = commands.add_parser("history", help="Muestra la serie histórica de una publicación o cuenta")
+    target = history.add_mutually_exclusive_group(required=True)
+    target.add_argument("--publication-id")
+    target.add_argument("--account-id")
+    experiments = commands.add_parser("experiment", help="Registra y consulta experimentos editoriales")
+    experiment = experiments.add_subparsers(dest="action", required=True)
+    create = experiment.add_parser("create")
+    create.add_argument("--file", required=True, type=Path)
+    assign = experiment.add_parser("assign")
+    assign.add_argument("id")
+    assign.add_argument("--publication-id", required=True)
+    assign.add_argument("--variant")
+    result = experiment.add_parser("result")
+    result.add_argument("id")
+    result.add_argument("--window", default="24h")
+    experiment.add_parser("list")
     return root
 
 
@@ -68,6 +93,22 @@ def dispatch(args, repo):
     if args.command == "sync" or (args.command == "account" and args.action in {"secret", "connect", "disconnect"}):
         return online(args, repo)
     with repo.connect() as db:
+        if args.command in {"export", "report"}:
+            data = report(db, parse_window(args.window), account_id=args.account_id, dimension=args.group_by)
+            if args.command == "export" and args.format == "csv":
+                export_csv(data)
+                return None
+            return data
+        if args.command == "history":
+            return post_history(db, args.publication_id) if args.publication_id else account_history(db, args.account_id)
+        if args.command == "experiment":
+            if args.action == "create":
+                return create_experiment(db, read_json(args.file))
+            if args.action == "assign":
+                return assign_experiment(db, args.id, args.publication_id, args.variant)
+            if args.action == "result":
+                return experiment_result(db, args.id, parse_window(args.window))
+            return [json.loads(row["specification"]) for row in rows(db, "SELECT specification FROM experiments")]
         if args.command == "import":
             return ingest_clips(db, args.clips)
         if args.command == "account":
@@ -85,6 +126,16 @@ def dispatch(args, repo):
             return ingest_metrics(db, args.file, mapping=read_json(args.mapping) if args.mapping else None,
                                   origin=args.origin)
     raise SocialError("Comando desconocido", "configuration")
+
+
+def export_csv(report_data):
+    fields = ["publication_id", "account_id", "platform", "published_at", "observed_at", "age_hours",
+              "origin", "promoted", "views", "likes", "comments", "shares", "engagement_rate", "average_watch_ratio"]
+    writer = csv.DictWriter(sys.stdout, fieldnames=fields, extrasaction="ignore")
+    writer.writeheader()
+    for post in report_data["publications"]:
+        for observation in post["window_samples"] or [{}]:
+            writer.writerow({**post, **observation, "publication_id": post["id"]})
 
 
 def online(args, repo):

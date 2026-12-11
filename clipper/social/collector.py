@@ -92,7 +92,7 @@ def collect(repo, provider, account_id, *, force=False):
                           ON j.publication_id=p.id WHERE p.account_id=? AND j.due_at<=?
                           AND j.observed_at IS NULL AND j.skipped_at IS NULL""", (account_id, now))
         last = db.execute(
-            "SELECT max(finished_at) FROM collection_runs WHERE account_id=? AND id<>?", (account_id, job)
+            "SELECT max(finished_at) FROM collection_runs WHERE account_id=? AND id<>? AND state<>'skipped'", (account_id, job)
         ).fetchone()[0]
     try:
         if not force and last and (datetime.fromisoformat(now) - datetime.fromisoformat(last)).total_seconds() < 3600:
@@ -127,7 +127,7 @@ def collect(repo, provider, account_id, *, force=False):
                 details["missing_metrics"] += sum(value is None for value in snapshot.values.values())
                 _mark_window(db, post.id, snapshot.observed_at)
         state = "complete"
-        return {"state": state, "account_id": account_id, **details, **getattr(provider.transport, "stats", {})}
+        return {"state": state, "account_id": account_id, **details, **getattr(getattr(provider, "transport", None), "stats", {})}
     except SocialError as exc:
         details["error_kind"] = exc.kind
         state = "failed"
