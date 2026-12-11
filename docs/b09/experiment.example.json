@@ -1,0 +1,13 @@
+{
+  "hypothesis": "Un gancho centrado en el problema atrae más comentarios en clips educativos",
+  "objective": "Comunidad tecnológica",
+  "variable": "hook_type",
+  "variants": ["problem", "technical"],
+  "control": {"platform": "tiktok", "style": "educar", "window": "24h"},
+  "primary": "comment_rate",
+  "secondary": ["views", "share_rate"],
+  "criterion": "Comparar medianas a 24 h con cobertura, procedencia y tamaño muestral por variante",
+  "starts_at": "2026-12-12T00:00:00-03:00",
+  "ends_at": null,
+  "limitations": ["La distribución algorítmica y la exposición pueden diferir"]
+}

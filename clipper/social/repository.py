@@ -80,6 +80,12 @@ MIGRATIONS = (
     """
     ALTER TABLE collection_jobs ADD COLUMN skipped_at TEXT;
     """,
+    """
+    CREATE TABLE feature_annotations (
+        version_id TEXT PRIMARY KEY REFERENCES clip_versions(id) ON DELETE CASCADE,
+        observed_at TEXT NOT NULL, features TEXT NOT NULL
+    );
+    """,
 )
 
 
@@ -219,7 +225,16 @@ def link(db, publication_id, clip_id):
 def save_snapshot(db, snapshot, *, account=False):
     table = "account_snapshots" if account else "publication_snapshots"
     key = snapshot.account_id if account else snapshot.publication_id
-    return db.execute(
+    observed = utc(snapshot.observed_at)
+    encoded = encode(snapshot.values)
+    cursor = db.execute(
         f"INSERT OR IGNORE INTO {table} VALUES(?, ?, ?, ?)",
-        (key, snapshot.observed_at, snapshot.origin, encode(snapshot.values)),
-    ).rowcount
+        (key, observed, snapshot.origin, encoded),
+    )
+    if cursor.rowcount == 0:
+        column = "account_id" if account else "publication_id"
+        old = db.execute(f"SELECT metrics FROM {table} WHERE {column}=? AND observed_at=? AND origin=?",
+                         (key, observed, snapshot.origin)).fetchone()
+        if old is None or old[0] != encoded:
+            raise SocialError("Ya existe una observación diferente para la misma fuente y hora")
+    return cursor.rowcount

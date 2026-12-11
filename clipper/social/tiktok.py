@@ -1,6 +1,7 @@
 """Official TikTok Desktop Login Kit and read-only Display API adapter."""
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 import getpass
 import hashlib
 import hmac
@@ -38,6 +39,14 @@ VIDEO_FIELDS = ("id", "create_time", "title", "video_description", "duration", "
 VIDEO_MAP = {"views": "view_count", "likes": "like_count", "comments": "comment_count", "shares": "share_count"}
 ACCOUNT_MAP = dict(zip(("followers", "following", "likes", "videos"), STATS))
 MAX_RESPONSE = 2 * 1024 * 1024
+
+
+def api_text(value, limit):
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise SocialError("Display API devolvió un campo de texto inválido", "network")
+    return value[:limit]
 
 
 @dataclass(frozen=True)
@@ -154,7 +163,8 @@ class Tokens:
         try:
             now = datetime.now(timezone.utc).timestamp() if now is None else now
             keys = [raw["open_id"], raw["access_token"], raw["refresh_token"]]
-            scopes = tuple(sorted({scope.strip() for scope in raw["scope"].split(",") if scope.strip()}))
+            granted = {scope.strip() for scope in raw["scope"].split(",")}
+            scopes = tuple(sorted(granted & (REQUIRED | {"user.info.stats"})))
             access_lifetime = number(raw["expires_in"])
             refresh_lifetime = number(raw["refresh_expires_in"])
             if not all(isinstance(key, str) and key for key in keys) or not access_lifetime or not refresh_lifetime:
@@ -300,7 +310,10 @@ class TikTokTransport:
                     try:
                         delay = float(retry_after)
                     except ValueError:
-                        pass
+                        try:
+                            delay = (parsedate_to_datetime(retry_after) - datetime.now(timezone.utc)).total_seconds()
+                        except (ValueError, TypeError, OverflowError):
+                            pass
                 if status not in (429, 500, 502, 503, 504) or attempt + 1 == attempts or delay > 15:
                     raise SocialError(f"TikTok respondió HTTP {status}", "network") from None
             except (TimeoutError, URLError, ConnectionError):
@@ -342,7 +355,7 @@ class TikTokProvider:
             "client_key": self.config.client_key, "client_secret": secret["secret"], **values,
         }, oauth=True)
 
-    def exchange(self, authorization, code):
+    def exchange(self, authorization, code, *, persist=True):
         raw = self._oauth(TOKEN, {"grant_type": "authorization_code", "code": code,
                                   "redirect_uri": self.config.redirect_uri,
                                   "code_verifier": authorization.verifier})
@@ -351,7 +364,8 @@ class TikTokProvider:
             self._oauth(REVOKE, {"token": tokens.access_token})
             raise SocialError("TikTok no otorgó user.info.basic y video.list", "authorization")
         self.tokens = tokens
-        self.store.set(self.account_id, asdict(tokens))
+        if persist:
+            self.store.set(self.account_id, asdict(tokens))
         return self.account_id
 
     def refresh(self):
@@ -367,8 +381,6 @@ class TikTokProvider:
         # Rotation invalidates the previous token even when permissions changed.
         self.store.set(self.account_id, asdict(tokens))
         self.tokens = tokens
-        if not REQUIRED <= set(tokens.scopes):
-            raise SocialError("TikTok retiró scopes necesarios", "authorization")
         self.transport.stats["refreshes"] += 1
 
     def revoke(self):
@@ -398,7 +410,7 @@ class TikTokProvider:
                          ("open_id", "display_name", *STATS) if include_stats else ("open_id", "display_name")).get("user")
         if not isinstance(row, dict) or row.get("open_id") != self.tokens.open_id:
             raise SocialError("Display API devolvió otra identidad de cuenta", "authorization")
-        account = SocialAccount(self.account_id, "tiktok", self.tokens.open_id, row.get("display_name"),
+        account = SocialAccount(self.account_id, "tiktok", self.tokens.open_id, api_text(row.get("display_name"), 255),
                                 "tiktok", self.tokens.scopes)
         values = metrics({key: row.get(field) if include_stats else None
                           for key, field in ACCOUNT_MAP.items()}, account=True)
@@ -421,8 +433,8 @@ class TikTokProvider:
                 published = utc(datetime.fromtimestamp(number(created, integer=True), timezone.utc)) if created else None
                 if published and published > observed:
                     raise ValueError()
-                post = SocialPublication(self.account_id, external_id, published, row.get("title"),
-                                         row.get("video_description"), number(row.get("duration")),
+                post = SocialPublication(self.account_id, external_id, published, api_text(row.get("title"), 512),
+                                         api_text(row.get("video_description"), 4096), number(row.get("duration")),
                                          public_url(row.get("share_url")), origin="tiktok_display_api")
                 values = metrics({key: row.get(field) for key, field in VIDEO_MAP.items()})
             except (ValueError, TypeError, KeyError, OverflowError, OSError):

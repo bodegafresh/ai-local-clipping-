@@ -5,9 +5,9 @@ from pathlib import Path
 import sqlite3
 import sys
 
-from .analytics import DIMENSIONS, account_history, assign_experiment, create_experiment, experiment_result, parse_window, post_history, report
-from .importer import ingest_clips, ingest_metrics, manual_account, manual_publication, read_json, suggestions
-from .models import PLATFORMS, SocialError
+from .analytics import DIMENSIONS, account_history, assign_experiment, close_experiment, create_experiment, experiment_result, parse_window, post_history, report
+from .importer import annotate, ingest_clips, ingest_metrics, manual_account, manual_publication, read_json, suggestions
+from .models import PLATFORMS, SocialError, public_url
 from .repository import Repository, default_database, link, rows, save_account, save_publication
 
 
@@ -16,6 +16,10 @@ def parser():
     root.add_argument("--db", type=Path, default=default_database(), help="Base SQLite")
     commands = root.add_subparsers(dest="command", required=True)
     commands.add_parser("init", help="Crea o migra la base")
+    commands.add_parser("providers", help="Muestra capacidades y estado de adaptadores")
+    annotations = commands.add_parser("annotate", help="Anota características editoriales de una versión")
+    annotations.add_argument("--version-id", required=True)
+    annotations.add_argument("--file", required=True, type=Path)
     backup = commands.add_parser("backup", help="Crea una copia consistente en una ruta nueva")
     backup.add_argument("destination", type=Path)
     importer = commands.add_parser("import", help="Importa un manifiesto o metadatos anteriores")
@@ -41,6 +45,8 @@ def parser():
     sync.add_argument("--account-id")
     sync.add_argument("--max-pages", type=int, choices=range(1, 51), metavar="1..50", default=10)
     sync.add_argument("--scheduled", action="store_true", help="Aplica el intervalo mínimo de recolección")
+    jobs = commands.add_parser("jobs", help="Lista ventanas previstas, perdidas y observadas")
+    jobs.add_argument("--account-id", required=True)
     publications = commands.add_parser("publication", help="Gestiona publicaciones y asociaciones")
     publication = publications.add_subparsers(dest="action", required=True)
     register = publication.add_parser("register", help="Registra una publicación manual")
@@ -48,7 +54,10 @@ def parser():
     for key in ("publication-id", "url", "published-at", "title", "description", "duration", "promoted"):
         register.add_argument(f"--{key}")
     match = publication.add_parser("link", help="Confirma una asociación de publicación con clip o versión")
-    match.add_argument("--publication-id", required=True)
+    publication_key = match.add_mutually_exclusive_group(required=True)
+    publication_key.add_argument("--publication-id")
+    publication_key.add_argument("--url")
+    match.add_argument("--account-id", help="Cuenta para una asociación por URL")
     match.add_argument("--clip-id", required=True)
     guess = publication.add_parser("suggest", help="Busca asociaciones para confirmación humana")
     guess.add_argument("--publication-id", required=True)
@@ -69,6 +78,7 @@ def parser():
     target = history.add_mutually_exclusive_group(required=True)
     target.add_argument("--publication-id")
     target.add_argument("--account-id")
+    history.add_argument("--format", choices=("json", "csv"), default="json")
     experiments = commands.add_parser("experiment", help="Registra y consulta experimentos editoriales")
     experiment = experiments.add_subparsers(dest="action", required=True)
     create = experiment.add_parser("create")
@@ -80,6 +90,9 @@ def parser():
     result = experiment.add_parser("result")
     result.add_argument("id")
     result.add_argument("--window", default="24h")
+    close = experiment.add_parser("close")
+    close.add_argument("id")
+    close.add_argument("--at", help="Fecha ISO 8601 con zona; por defecto, ahora")
     experiment.add_parser("list")
     analyst = commands.add_parser("analyze", help="Interpreta estadísticas agregadas con Ollama local")
     analyst.add_argument("--account-id", required=True)
@@ -107,6 +120,15 @@ def parser():
 def dispatch(args, repo):
     if args.command == "init":
         return {"database": str(repo.path), "schema_version": repo.migrate()}
+    if args.command == "providers":
+        from .models import ACCOUNT_COUNTS, VIDEO_METRICS
+        return {
+            "manual": {"state": "available", "publication": VIDEO_METRICS, "account": ACCOUNT_COUNTS},
+            "tiktok": {"state": "requires_app_approval",
+                       "publication": ["views", "likes", "comments", "shares"],
+                       "account_with_stats_scope": ACCOUNT_COUNTS},
+            "youtube": {"state": "manual_only"}, "instagram": {"state": "manual_only"},
+        }
     if args.command == "backup":
         repo.backup(args.destination)
         return {"backup": str(args.destination)}
@@ -133,6 +155,18 @@ def dispatch(args, repo):
             atomic_json(path, result["telemetry"])
         return result
     with repo.connect() as db:
+        if args.command == "jobs":
+            from .analytics import elapsed_seconds
+            items = rows(db, """SELECT j.* FROM collection_jobs j JOIN publications p ON p.id=j.publication_id
+                                 WHERE p.account_id=? ORDER BY j.due_at""", (args.account_id,))
+            for item in items:
+                observed = item["observed_at"]
+                item["delay_hours"] = elapsed_seconds(item["due_at"], observed) / 3600 if observed else None
+                item["state"] = ("late" if item["delay_hours"] > 0.25 else "observed") if observed else (
+                    "missed" if item["skipped_at"] else "pending")
+            return items
+        if args.command == "annotate":
+            return annotate(db, args.version_id, read_json(args.file))
         if args.command == "feedback":
             from .feedback import create_profile, get_profile, list_profiles, load_active, transition
             if args.action == "list":
@@ -154,7 +188,15 @@ def dispatch(args, repo):
                 return None
             return data
         if args.command == "history":
-            return post_history(db, args.publication_id) if args.publication_id else account_history(db, args.account_id)
+            data = post_history(db, args.publication_id) if args.publication_id else account_history(db, args.account_id)
+            if args.format == "csv":
+                history_fields = sorted({key for row in data for key in row if key != "retention_intervals"})
+                if history_fields:
+                    writer = csv.DictWriter(sys.stdout, fieldnames=history_fields, extrasaction="ignore")
+                    writer.writeheader()
+                    writer.writerows(data)
+                return None
+            return data
         if args.command == "experiment":
             if args.action == "create":
                 return create_experiment(db, read_json(args.file))
@@ -162,6 +204,8 @@ def dispatch(args, repo):
                 return assign_experiment(db, args.id, args.publication_id, args.variant)
             if args.action == "result":
                 return experiment_result(db, args.id, parse_window(args.window))
+            if args.action == "close":
+                return close_experiment(db, args.id, args.at)
             return [json.loads(row["specification"]) for row in rows(db, "SELECT specification FROM experiments")]
         if args.command == "import":
             return ingest_clips(db, args.clips)
@@ -174,7 +218,16 @@ def dispatch(args, repo):
             if args.action == "register":
                 return {"publication_id": save_publication(db, manual_publication(args.account_id, vars(args)))}
             if args.action == "link":
-                return {"version_id": link(db, args.publication_id, args.clip_id)}
+                publication_id = args.publication_id
+                if args.url:
+                    if not args.account_id:
+                        raise SocialError("Una asociación por URL requiere --account-id")
+                    matches = rows(db, "SELECT id FROM publications WHERE account_id=? AND url=?",
+                                   (args.account_id, public_url(args.url)))
+                    if len(matches) != 1:
+                        raise SocialError("Registra la publicación y confirma su ID si la URL es ambigua")
+                    publication_id = matches[0]["id"]
+                return {"version_id": link(db, publication_id, args.clip_id)}
             return suggestions(db, args.publication_id)
         if args.command == "metrics":
             return ingest_metrics(db, args.file, mapping=read_json(args.mapping) if args.mapping else None,
@@ -227,7 +280,8 @@ def main(argv=None):
     args = parser().parse_args(argv)
     repo = Repository(args.db)
     try:
-        repo.migrate()
+        if args.command not in {"init", "providers"}:
+            repo.migrate()
         result = dispatch(args, repo)
         if result is not None:
             print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))

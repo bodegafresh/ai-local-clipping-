@@ -1,0 +1,11 @@
+[Unit]
+Description=Sincroniza las métricas autorizadas de AI Local Clipping
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.config/ai-local-clipping/social/tiktok.env
+ExecStart=%h/.local/share/ai-local-clipping/venv/bin/clips-social sync --scheduled
+UMask=0077
+TimeoutStartSec=10min
+NoNewPrivileges=yes

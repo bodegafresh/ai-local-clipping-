@@ -959,12 +959,14 @@ def _run(
         },
     }
     for row, clip in zip(output["clips"], candidates):
+        applied_editorial_model = editorial_model if clip.razonamiento_editorial else None
         render_path = Path(row["archivo"]) if row["archivo"] else None
         row["trazabilidad"] = {
             "render_hash": file_hash(render_path) if render_path else None,
             "features": {
                 "topic": clip.tags[0] if clip.tags else None,
-                "model_digest": client.known_model_digest(editorial_model),
+                "model": applied_editorial_model,
+                "model_digest": client.known_model_digest(applied_editorial_model),
                 "prompt_hash": prompt_hash,
             },
         }

@@ -225,6 +225,7 @@ def dashboard(db, query, csrf, message=None):
             fmt(post["pipeline_version"]),
         ])
     detail = ""
+    latest_followers = None
     if query.get("post"):
         series = post_history(db, query["post"])
         chart_views = chart(series, "views", "Evolución de visualizaciones por procedencia")
@@ -236,6 +237,7 @@ def dashboard(db, query, csrf, message=None):
                           fmt(row["engagement_rate"], percent=True)] for row in series])
     if account_id:
         growth = account_history(db, account_id)
+        latest_followers = next((row.get("followers") for row in reversed(growth) if row.get("followers") is not None), None)
         detail += "<h3>Seguidores de la cuenta</h3>" + chart(growth, "followers", "Evolución de seguidores")
         detail += table(("Observación", "Procedencia", "Seguidores", "Variación ~7d", "Variación ~30d"),
                         [[local(row["observed_at"]), fmt(row["origin"]), fmt(row["followers"]),
@@ -302,7 +304,7 @@ def dashboard(db, query, csrf, message=None):
 <div class="stat"><strong>{len(posts)}</strong>Publicaciones filtradas</div>
 <div class="stat"><strong>{statistics["without_window"]}</strong>Sin observación comparable</div>
 <div class="stat"><strong>{len(statistics["cohorts"])}</strong>Cohortes comparables</div>
-<div class="stat"><strong>{len(accounts)}</strong>Cuentas registradas</div></div>
+<div class="stat"><strong>{fmt(latest_followers)}</strong>Seguidores de la cuenta seleccionada</div></div>
 <section class="panel" id="publicaciones"><h2>Rendimiento por publicación</h2><p class="muted">Última observación disponible. — indica dato desconocido.</p>
 {table(("Publicación","Plataforma","Publicada","Duración (s)","Vistas","Engagement","Edad (h)","Tema","Modelo","Gancho","CTA","Versión"),post_rows)}</section>
 <section class="panel" id="historial"><h2>Evolución histórica</h2>{detail or '<p>Selecciona una publicación o cuenta para ver su serie.</p>'}</section>

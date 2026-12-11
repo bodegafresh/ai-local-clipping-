@@ -1,5 +1,6 @@
 from contextlib import contextmanager
-from datetime import datetime
+from dataclasses import asdict
+from datetime import datetime, timedelta
 import os
 import re
 from time import monotonic
@@ -49,8 +50,9 @@ def connect_account(repo, *, stats=False):
         raise SocialError("Configura el client secret con account secret tiktok", "configuration")
     oauth, code = authorize_desktop(config)
     provider = TikTokProvider(config, store)
-    account_id = provider.exchange(oauth, code)
+    account_id = provider.exchange(oauth, code, persist=False)
     with account_lock(account_id):
+        store.set(account_id, asdict(provider.tokens))
         account, snapshot = provider.account_info()
         with repo.connect() as db:
             save_account(db, account)
@@ -116,11 +118,13 @@ def collect(repo, provider, account_id, *, force=False):
                 details["duplicates"] += 1 - count
                 details["missing_metrics"] += sum(value is None for value in observation.values.values())
             for post, snapshot in [*discovered, *specific]:
-                if post.account_id != account_id or snapshot.publication_id != post.id:
+                if post.account_id != account_id or (snapshot is not None and snapshot.publication_id != post.id):
                     raise SocialError("El proveedor devolvió una publicación de otra cuenta", "authorization")
                 exists = db.execute("SELECT 1 FROM publications WHERE id=?", (post.id,)).fetchone()
                 save_publication(db, post)
                 details["new_publications"] += int(exists is None)
+                if snapshot is None:
+                    continue
                 count = save_snapshot(db, snapshot)
                 details["saved"] += count
                 details["duplicates"] += 1 - count
@@ -130,6 +134,10 @@ def collect(repo, provider, account_id, *, force=False):
         return {"state": state, "account_id": account_id, **details, **getattr(getattr(provider, "transport", None), "stats", {})}
     except SocialError as exc:
         details["error_kind"] = exc.kind
+        state = "failed"
+        raise
+    except Exception:
+        details["error_kind"] = "unexpected"
         state = "failed"
         raise
     finally:
@@ -157,12 +165,17 @@ def disconnect(repo, account_id, *, local_only=False):
 
 
 def account_status(db):
-    return rows(db, """
+    accounts = rows(db, """
         SELECT a.id, a.platform, a.name, a.provider, a.scopes,
          (SELECT max(finished_at) FROM collection_runs WHERE account_id=a.id AND state='complete') AS last_success,
+         (SELECT max(finished_at) FROM collection_runs WHERE account_id=a.id AND state<>'skipped') AS last_attempt,
          (SELECT state FROM collection_runs WHERE account_id=a.id AND state<>'skipped'
           ORDER BY started_at DESC LIMIT 1) AS last_state,
          (SELECT min(j.due_at) FROM collection_jobs j JOIN publications p ON p.id=j.publication_id
           WHERE p.account_id=a.id AND j.observed_at IS NULL AND j.skipped_at IS NULL) AS next_window
         FROM accounts a ORDER BY a.platform, a.id
     """)
+    for account in accounts:
+        last = account["last_attempt"]
+        account["next_eligible_sync"] = utc(datetime.fromisoformat(last) + timedelta(hours=1)) if last else None
+    return accounts

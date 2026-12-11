@@ -188,6 +188,18 @@ class PipelineIntegration(unittest.TestCase):
             log = root / "run.log"
             self.assertEqual(self.run_cli(args, log), 0, log.read_text())
             self.assertEqual(check_exports(root / "clips.json", render, 2), 2)
+            from clipper.social.importer import ingest_clips
+            from clipper.social.repository import Repository
+            report = json.loads((root / "clips.json").read_text())
+            self.assertEqual(len(report["trazabilidad"]["source_hash"]), 64)
+            self.assertTrue(all(len(item["trazabilidad"]["render_hash"]) == 64 for item in report["clips"]))
+            social = Repository(root / "social.sqlite3")
+            social.migrate()
+            with social.connect() as db:
+                first = ingest_clips(db, root / "clips.json")
+                self.assertEqual(first, ingest_clips(db, root / "clips.json"))
+                self.assertEqual(len(first["clips"]), 2)
+                self.assertTrue(first["clips"][0]["version_id"].startswith("version_"))
             report = json.loads((root / "clips.run.json").read_bytes())
             self.assertEqual(report["resources"]["render_workers_used"], 1)
             self.assertEqual(report["resources"]["snapshots"][-1]["phase"], "after_render")

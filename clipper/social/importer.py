@@ -11,7 +11,7 @@ from .models import (
     PublicationSnapshot, SocialAccount, SocialError, SocialPublication, VIDEO_METRICS, ACCOUNT_COUNTS,
     identifier, metrics, number, public_url, utc,
 )
-from .repository import rows, save_account, save_clip, save_publication, save_run, save_snapshot
+from .repository import encode, rows, save_account, save_clip, save_publication, save_run, save_snapshot
 
 
 def read_json(path: Path):
@@ -51,6 +51,20 @@ def _date(value):
     return utc(value) if value else None
 
 
+
+def _run_configuration(raw):
+    if not isinstance(raw, dict):
+        return {}
+    allowed = {"style", "min_duration", "max_duration", "framing", "diagram_zoom", "split_webcam",
+               "enhance", "audio_mode", "encoder", "selector_model", "vision_model"}
+    config = {name: value for name, value in raw.items()
+              if name in allowed and (value is None or isinstance(value, (str, int, float, bool)))}
+    feedback = raw.get("feedback")
+    if isinstance(feedback, dict):
+        config["feedback"] = {name: feedback[name] for name in ("id", "version", "configuration_hash")
+                              if name in feedback and isinstance(feedback[name], (str, int))}
+    return config
+
 def _ingest_manifest(db, path, data, only=None):
     source = data.get("fuente") or {}
     identity = data.get("trazabilidad") or {}
@@ -63,7 +77,7 @@ def _ingest_manifest(db, path, data, only=None):
     started = _date(report.get("started_at"))
     report_id = report.get("run_id") if generated and started and finished and started <= generated <= finished else None
     run = PipelineRun(identity.get("run_id") or report_id or identifier("legacy_run", str(path), generated),
-                      generated, identity.get("pipeline_version"), identity.get("configuration") or {})
+                      generated, identity.get("pipeline_version"), _run_configuration(identity.get("configuration")))
     source_key = identity.get("source_hash") or (
         identifier("legacy_source", source.get("url") or source.get("entrada") or source.get("archivo") or str(path))
     )
@@ -230,6 +244,20 @@ def ingest_metrics(db, path: Path, *, mapping: dict | None = None, origin="manua
             post_id = save_publication(db, post)
             saved += save_snapshot(db, PublicationSnapshot(post_id, observed, metrics(values), origin))
     return {"saved": saved, "duplicates": len(records) - saved}
+
+
+def annotate(db, version_id, data):
+    fields_by_name = {item.name for item in fields(EditorialFeatures)}
+    flags = {"has_face", "diagram", "subtitles"}
+    if (not isinstance(data, dict) or set(data) - fields_by_name or any(
+        value is not None and not (type(value) is bool if key in flags else isinstance(value, str))
+        for key, value in data.items()
+    )):
+        raise SocialError("Anotaciones editoriales inválidas")
+    db.execute("""INSERT INTO feature_annotations VALUES(?, ?, ?)
+                  ON CONFLICT(version_id) DO UPDATE SET observed_at=excluded.observed_at, features=excluded.features""",
+               (version_id, utc(), encode(data)))
+    return {"version_id": version_id, "annotations": data}
 
 
 def suggestions(db, publication_id: str):

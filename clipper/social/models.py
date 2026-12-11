@@ -1,8 +1,10 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 import math
+import re
 from typing import Protocol
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from ..checkpoints import fingerprint
 
@@ -35,10 +37,18 @@ def number(value, *, integer=False):
         return None
     if isinstance(value, bool):
         raise SocialError("Una métrica numérica no admite booleanos")
+    if integer:
+        try:
+            n = Decimal(str(value))
+        except InvalidOperation:
+            raise SocialError("Contador inválido") from None
+        if not n.is_finite() or n < 0 or n > 2**63 - 1 or n != n.to_integral_value():
+            raise SocialError("Contador fuera de rango")
+        return int(n)
     n = float(value)
-    if not math.isfinite(n) or n < 0 or (integer and (not n.is_integer() or n > 2**63 - 1)):
+    if not math.isfinite(n) or n < 0:
         raise SocialError("Métrica numérica fuera de rango")
-    return int(n) if integer else n
+    return n
 
 
 def metrics(values: dict, *, account=False) -> dict:
@@ -73,7 +83,12 @@ def public_url(value: str | None) -> str | None:
     url = urlsplit(value)
     if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password:
         raise SocialError("Se requiere una URL pública HTTP(S)")
-    return url._replace(query="", fragment="").geturl()
+    query = ""
+    if url.hostname.lower() in {"www.youtube.com", "youtube.com", "m.youtube.com"} and url.path == "/watch":
+        video_id = parse_qs(url.query, max_num_fields=20).get("v", [""])[0]
+        if re.fullmatch(r"[a-zA-Z0-9_-]{11}", video_id):
+            query = urlencode({"v": video_id})
+    return url._replace(query=query, fragment="").geturl()
 
 
 @dataclass(frozen=True)
@@ -222,8 +237,8 @@ class FeedbackProfile:
 
 class SocialMetricsProvider(Protocol):
     def capabilities(self) -> MetricCapabilities: ...
-    def account_info(self) -> tuple[SocialAccount, AccountSnapshot]: ...
-    def list_publications(self) -> list[tuple[SocialPublication, PublicationSnapshot]]: ...
-    def query_publications(self, ids: list[str]) -> list[tuple[SocialPublication, PublicationSnapshot]]: ...
+    def account_info(self) -> tuple[SocialAccount, AccountSnapshot | None]: ...
+    def list_publications(self) -> list[tuple[SocialPublication, PublicationSnapshot | None]]: ...
+    def query_publications(self, ids: list[str]) -> list[tuple[SocialPublication, PublicationSnapshot | None]]: ...
     def refresh(self) -> None: ...
     def revoke(self) -> None: ...

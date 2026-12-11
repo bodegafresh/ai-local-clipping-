@@ -122,10 +122,11 @@ def report(db, hours=24, *, account_id=None, dimension=None):
     if dimension is not None and dimension not in DIMENSIONS:
         raise SocialError("Dimensión de comparación inválida")
     publication_rows = rows(db, """
-        SELECT p.*, a.platform, v.features, v.hashtags,
+        SELECT p.*, a.platform, v.features, v.hashtags, annotation.features AS annotation,
         (SELECT r.pipeline_version FROM run_clips j JOIN pipeline_runs r ON r.id=j.run_id
          WHERE j.version_id=p.version_id ORDER BY r.processed_at DESC LIMIT 1) AS pipeline_version
         FROM publications p JOIN accounts a ON a.id=p.account_id LEFT JOIN clip_versions v ON v.id=p.version_id
+        LEFT JOIN feature_annotations annotation ON annotation.version_id=v.id
         WHERE (? IS NULL OR p.account_id=?) ORDER BY p.published_at DESC, p.id
     """, (account_id, account_id))
     by_platform = defaultdict(list)
@@ -133,7 +134,7 @@ def report(db, hours=24, *, account_id=None, dimension=None):
     missing = 0
     tolerance = min(24, max(0.25, hours * 0.10))
     for row in publication_rows:
-        row["features"] = json.loads(row["features"] or "{}")
+        row["features"] = {**json.loads(row["features"] or "{}"), **json.loads(row.pop("annotation") or "{}")}
         row["hashtags"] = json.loads(row["hashtags"] or "[]")
         row["published_local"] = (
             datetime.fromisoformat(row["published_at"]).astimezone(ZoneInfo(LOCAL_ZONE)).isoformat()
@@ -193,7 +194,9 @@ def _dimension_values(row, dimension):
 
 def create_experiment(db, spec):
     variants = spec.get("variants")
-    if not isinstance(variants, list) or len(variants) < 2 or len(set(variants)) != len(variants):
+    if (not isinstance(variants, list) or len(variants) < 2
+            or any(not isinstance(value, str) or not value.strip() for value in variants)
+            or len(set(variants)) != len(variants)):
         raise SocialError("Define al menos dos variantes diferentes")
     if spec["primary"] not in OUTCOMES or not all(value in OUTCOMES for value in spec.get("secondary", [])):
         raise SocialError("Métrica de evaluación inválida")
@@ -215,6 +218,21 @@ def _specification(db, experiment_id):
     if row is None:
         raise SocialError("Experimento desconocido")
     return json.loads(row["specification"])
+
+
+def close_experiment(db, experiment_id, at):
+    spec = _specification(db, experiment_id)
+    closed = utc(at)
+    latest = db.execute("""SELECT max(p.published_at) FROM experiment_assignments a
+                          JOIN publications p ON p.id=a.publication_id WHERE a.experiment_id=?""",
+                       (experiment_id,)).fetchone()[0]
+    if closed <= spec["starts_at"] or (latest and closed < latest):
+        raise SocialError("El cierre no puede excluir publicaciones asignadas")
+    if spec["ends_at"] and spec["ends_at"] < utc():
+        raise SocialError("El experimento ya terminó")
+    spec["ends_at"] = closed
+    db.execute("UPDATE experiments SET specification=? WHERE id=?", (encode(spec), experiment_id))
+    return spec
 
 
 def assign_experiment(db, experiment_id, publication_id, variant=None):
