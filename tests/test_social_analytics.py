@@ -3,6 +3,7 @@ from http.client import HTTPConnection
 from io import BytesIO, StringIO
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -11,7 +12,7 @@ from urllib.request import urlopen
 import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from clipper.checkpoints import Checkpoints
 from clipper.inference import InferenceError, InferenceErrorKind, RequestBudget
@@ -281,6 +282,40 @@ class SocialDatabaseTests(unittest.TestCase):
                 response = client.getresponse()
                 self.assertEqual(response.status, 403)
                 response.read()
+            finally:
+                server.shutdown()
+                thread.join()
+
+    def test_dashboard_form_saves_from_loopback_and_rejects_other_origins(self):
+        with make_server(self.repo, 0) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                client = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                self.addCleanup(client.close)
+                for host in ("127.0.0.1", "localhost"):
+                    with self.subTest(host=host):
+                        authority = f"{host}:{server.server_port}"
+                        origin = f"http://{authority}"
+                        client.request("GET", "/", headers={"Host": authority})
+                        response = client.getresponse()
+                        self.assertEqual(response.status, 200)
+                        self.assertEqual(response.headers["Referrer-Policy"], "same-origin")
+                        token = re.search(r'name="csrf" value="([^"]+)"', response.read().decode())[1]
+                        body = urlencode({"csrf": token, "action": "account", "platform": "tiktok",
+                                          "external_id": f"fixture-{host}"})
+                        headers = {"Host": authority, "Content-Type": "application/x-www-form-urlencoded"}
+                        for provided in ("null", "http://unrelated.invalid", None, origin):
+                            supplied = {} if provided is None else {"Origin": provided}
+                            client.request("POST", "/action", body, headers={**headers, **supplied})
+                            response = client.getresponse()
+                            self.assertEqual(response.status, 303 if provided == origin else 403)
+                            if provided == origin:
+                                self.assertEqual(response.headers["Location"], "/")
+                            response.read()
+                with self.repo.connect() as db:
+                    found = db.execute("SELECT count(*) FROM accounts WHERE external_id LIKE 'fixture-%'")
+                    self.assertEqual(found.fetchone()[0], 2)
             finally:
                 server.shutdown()
                 thread.join()
