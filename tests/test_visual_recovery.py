@@ -9,7 +9,7 @@ from clipper.framing import find_speaker_crop
 from clipper.inference import InferenceError, InferenceErrorKind
 from clipper.ollama import OllamaClient
 from clipper.schema import ClipCandidate, ClipSettings, Segment, Transcript
-from clipper.vision import _detect_webcam_corner, refine_candidates
+from clipper.vision import DiagramLayout, detect_layout_cv, refine_candidates
 
 
 class VisualRecoveryTests(unittest.TestCase):
@@ -18,7 +18,12 @@ class VisualRecoveryTests(unittest.TestCase):
             "clipper.framing._cascade_path", return_value=Path("haarcascade_frontalface_default.xml")
         ):
             self.assertIsNone(find_speaker_crop(Path("video.mp4"), 0, 16))
-            self.assertEqual(_detect_webcam_corner(np.zeros((32, 32), dtype=np.uint8)), "none")
+            image = np.zeros((32, 32, 3), dtype=np.uint8)
+            with TemporaryDirectory() as directory, patch("clipper.vision.run"), patch(
+                "clipper.vision.cv2.imread", return_value=image
+            ):
+                layout = detect_layout_cv(Path("video.mp4"), 0, 16, Path(directory), 1)
+            self.assertEqual(layout, DiagramLayout(False, None))
 
     def refine(self, replies):
         warnings = []
