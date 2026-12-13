@@ -14,6 +14,7 @@ import tempfile
 from time import perf_counter
 from typing import Any
 
+from ..asr_validation import VALIDATION_VERSION
 from ..audio_enrich import AudioEnrichment
 from ..checkpoints import Checkpoints, atomic_json, atomic_write, destination_lock, file_hash, fingerprint, sync_directory
 from ..media import download_video, is_url, write_srt
@@ -25,7 +26,7 @@ from .plan import (SCHEMA_VERSION, Decision, Interval, Timeline, load_decisions,
 from .render import render_edited, validate_render
 
 VERSION = re.compile(r"v[0-9]{3,}")
-ARTIFACTS = ("edited.mp4", "edited_transcript.json", "edited_transcript.srt", "edit_plan.json",
+ARTIFACTS = ("edited_transcript.json", "edit_plan.json",
              "timeline_map.json", "edit_report.json", "edit_report.html", "validation.json", "enrichment.json")
 
 
@@ -134,7 +135,14 @@ class Session:
         if (not isinstance(manifest, dict) or manifest.get("schema_version") != SCHEMA_VERSION or manifest.get("version") != version
                 or manifest.get("source_sha256") != self.source["source_sha256"]):
             raise ClipError("Versión incompatible con la sesión.")
-        for name in ARTIFACTS:
+        media_name = _media_name(manifest)
+        declared = manifest.get("hashes", {})
+        artifacts = (*ARTIFACTS, media_name)
+        if manifest.get("asr_version") == VALIDATION_VERSION:
+            artifacts += ("review/transcript.srt",)
+        elif "edited_transcript.srt" in declared:
+            artifacts += ("edited_transcript.srt",)
+        for name in artifacts:
             path = directory / name
             if not path.is_file() or file_hash(path) != manifest.get("hashes", {}).get(name):
                 raise ClipError(f"Artefacto inválido en {version}: {name}.")
@@ -147,7 +155,7 @@ class Session:
             raise ClipError("La línea temporal no se pudo recuperar.") from exc
         if timeline.to_dict() != read_json(directory / "timeline_map.json"):
             raise ClipError("El mapa temporal no coincide con el plan validado.")
-        return EditedSource(directory / "edited.mp4", version, manifest, timeline)
+        return EditedSource(directory / media_name, version, manifest, timeline)
 
     def review_status(self, version: str) -> str:
         path = self.root / "review_history.json"
@@ -185,15 +193,16 @@ class Session:
         if manifest.get("source_sha256") != self.source["source_sha256"] or manifest.get("version") != version:
             raise ClipError("Versión incompatible con la sesión.")
         source = source.expanduser().resolve()
-        digest = manifest.get("hashes", {}).get("edited.mp4")
+        media_name = _media_name(manifest)
+        digest = manifest.get("hashes", {}).get(media_name)
         if not digest or not source.is_file() or file_hash(source) != digest:
             raise ClipError("El archivo recuperado no coincide con la huella del video depurado.")
         with destination_lock(self.root / ".session.lock"):
-            target = directory / "edited.mp4"
+            target = directory / media_name
             if target.exists():
                 raise ClipError("La ruta de la versión ya contiene un video. La recuperación exige un destino vacío.")
             with tempfile.TemporaryDirectory(prefix=".recover-", dir=directory) as stage:
-                copy = Path(stage) / "edited.mp4"
+                copy = Path(stage) / media_name
                 shutil.copyfile(source, copy)
                 if file_hash(copy) != digest:
                     raise ClipError("El archivo cambió durante la recuperación.")
@@ -345,8 +354,9 @@ class Session:
             print(f"Plan de edición: {path}")
             return None
 
-        key = fingerprint({"plan": plan_hash, "enrichment": asdict(enrichment), "encoder": encoder,
-                           "renderer": 1, "device": str(device), "ffmpeg": binary_identity("ffmpeg"),
+        decision_contract = {field: value for field, value in plan.items() if field != "warnings"}
+        key = fingerprint({"plan": decision_contract, "enrichment": asdict(enrichment), "encoder": encoder,
+                           "renderer": 2, "device": str(device), "ffmpeg": binary_identity("ffmpeg"),
                            "ffprobe": binary_identity("ffprobe")})
         with destination_lock(self.root / ".session.lock"):
             directories = self.version_dirs()
@@ -368,7 +378,10 @@ class Session:
             with tempfile.TemporaryDirectory(prefix=".render-", dir=versions) as temporary:
                 stage = Path(temporary) / version
                 stage.mkdir()
-                target = stage / "edited.mp4"
+                suffix = video.suffix.lower()
+                if not removed and not re.fullmatch(r"\.[a-z0-9]{1,12}", suffix):
+                    suffix = ".media"
+                target = stage / ("edited" + (suffix if not removed else ".mp4"))
                 rendering = perf_counter()
                 effective_encoder, fallback = render_edited(video, target, timeline, encoder, device)
                 if cache.telemetry:
@@ -376,7 +389,8 @@ class Session:
                     if fallback:
                         cache.telemetry.event("fallback", "source_edit_render", reason="encoder")
                 verifying = perf_counter()
-                validation = validate_render(target, streams, timeline)
+                validation = validate_render(target, streams, timeline, original=video, original_sha256=digest,
+                                             level=settings.get("validation", "quick"))
                 if cache.telemetry:
                     cache.telemetry.stage("source_edit_validation", perf_counter() - verifying)
                 mapped = remap_enrichment(enrichment, timeline)
@@ -384,8 +398,15 @@ class Session:
                 atomic_json(stage / "timeline_map.json", timeline.to_dict())
                 atomic_json(stage / "edited_transcript.json", mapped.transcript.to_dict())
                 atomic_json(stage / "enrichment.json", asdict(mapped))
-                write_srt(mapped.transcript, 0, timeline.edited_duration, stage / "edited_transcript.srt")
-                report = {"version": version, "processing_status": "VALIDATED", "profile": settings["profile"], "model": model, "original_duration": duration,
+                (stage / "review").mkdir()
+                write_srt(mapped.transcript, 0, timeline.edited_duration, stage / "review" / "transcript.srt")
+                unresolved = any(item.action == "REVIEW" for item in decisions)
+                processing = "DEGRADED" if fallback or (not removed and unresolved) else (
+                    "VALIDATED" if removed else "NO_CHANGES"
+                )
+                report = {"version": version, "processing_status": processing, "media": target.name,
+                          "no_changes_reason": ("review_pending" if unresolved else "no_safe_candidates") if not removed else None,
+                          "source_editor": cache.telemetry.resources.get("source_editor_evidence") if cache.telemetry else None, "profile": settings["profile"], "model": model, "original_duration": duration,
                           "edited_duration": timeline.edited_duration, "removed_seconds": duration - timeline.edited_duration,
                           "cuts": len(removed), "encoder": effective_encoder, "seconds": perf_counter() - start,
                           "review_decisions": sum(item.action == "REVIEW" for item in decisions),
@@ -397,14 +418,23 @@ class Session:
                 atomic_json(stage / "edit_report.json", report)
                 report_html(stage / "edit_report.html", video, decisions, timeline, report,
                             enrichment, mapped)
-                hashes = {name: file_hash(stage / name) for name in ARTIFACTS}
+                hashes = {name: file_hash(stage / name)
+                          for name in (*ARTIFACTS, target.name, "review/transcript.srt")}
                 atomic_json(stage / "manifest.json", {"schema_version": SCHEMA_VERSION, "version": version,
                             "key": key, "created_at": now(), "source_sha256": digest, "edit_plan_sha256": plan_hash,
-                            "profile": settings["profile"], "model": model,
+                            "profile": settings["profile"], "model": model, "media": target.name,
+                            "asr_version": VALIDATION_VERSION, "processing_status": processing,
                             "hashes": hashes})
                 stage.rename(versions / version)
                 sync_directory(versions)
         return self.read_version(version)
+
+
+def _media_name(manifest: dict) -> str:
+    name = manifest.get("media", "edited.mp4")
+    if not isinstance(name, str) or not re.fullmatch(r"edited\.[a-z0-9]{1,12}", name):
+        raise ClipError("Nombre del artefacto audiovisual inválido.")
+    return name
 
 
 def report_html(
@@ -412,6 +442,7 @@ def report_html(
     original: AudioEnrichment, edited: AudioEnrichment,
 ) -> None:
     rows = []
+    media = escape(report["media"], quote=True)
     for decision in decisions:
         at = max(0, decision.start - 1)
         mapped = timeline.original_to_edited(decision.start)
@@ -428,7 +459,7 @@ def report_html(
                     f"<td><details><summary>Comparar texto</summary><p>Original · {escape(before)}</p>"
                     f"<p>Depurado · {escape(after)}</p></details>"
                     f"<a href='{escape(video.as_uri(), quote=True)}#t={at:.3f}'>Original</a> "
-                    f"<a href='edited.mp4#t={max(0, mapped-1):.3f}'>Unión</a></td></tr>")
+                    f"<a href='{media}#t={max(0, mapped-1):.3f}'>Unión</a></td></tr>")
     notice = "".join(f"<li>{escape(item)}</li>" for item in report["warnings"])
     html = (
         "<!doctype html><html lang='es'><meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
@@ -438,9 +469,9 @@ def report_html(
         f"<p>{escape(report['version'])} · {report['original_duration']:.2f} s → {report['edited_duration']:.2f} s · "
         f"{report['cuts']} cortes</p><ul>{notice}</ul>"
         f"<h2>Original y depurado</h2><video controls preload='metadata' src='{escape(video.as_uri(), quote=True)}' "
-        "aria-label='Original'></video> <video controls preload='metadata' src='edited.mp4' aria-label='Depurado'></video>"
+        f"aria-label='Original'></video> <video controls preload='metadata' src='{media}' aria-label='Depurado'></video>"
         "<h2>Decisiones</h2><table><thead><tr><th>Categoría</th><th>Acción</th><th>Tiempo original (s)</th>"
         "<th>Justificación</th><th>Confianza y evidencia</th><th>Contexto</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
-        "<p><a href='edited_transcript.srt'>Subtítulos</a> · <a href='edit_plan.json'>Plan</a></p></html>"
+        "<p><a href='review/transcript.srt'>Subtítulos</a> · <a href='edit_plan.json'>Plan</a></p></html>"
     )
     atomic_write(path, html.encode("utf-8"))

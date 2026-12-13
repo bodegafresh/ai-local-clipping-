@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from inspect import signature
 import json
+import math
 from pathlib import Path
 from typing import Any
 
+from .audio_enrich import read_pcm_wav
 from .media import require_binary, run
 from .schema import ClipError, Segment, Transcript, Word
 
@@ -49,6 +52,17 @@ def transcribe_audio(
     raise ClipError(f"Backend de Whisper desconocido: {backend}")
 
 
+def _anti_hallucination_options(transcribe) -> dict:
+    available = signature(transcribe).parameters
+    return {name: value for name, value in {
+        "condition_on_previous_text": False, "hallucination_silence_threshold": 2.0,
+    }.items() if name in available}
+
+
+def _metric(value: Any) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and math.isfinite(value) else None
+
+
 def _transcribe_openai_whisper(
     audio: Path,
     model_name: str,
@@ -68,6 +82,7 @@ def _transcribe_openai_whisper(
             word_timestamps=True,
             verbose=False,
             initial_prompt=prompt,
+            **_anti_hallucination_options(model.transcribe),
         )
     except Exception as exc:
         raise ClipError(f"Error al transcribir con openai-whisper: {exc}") from exc
@@ -88,22 +103,30 @@ def _transcribe_faster_whisper(
     try:
         compute_type = "float16" if device == "cuda" else "int8"
         model = WhisperModel(model_name, device=device or "cpu", compute_type=compute_type)
+        sample_rate, samples = read_pcm_wav(audio)
+        if sample_rate != 16000:
+            raise ClipError("faster-whisper requiere el WAV preparado a 16000 Hz.")
         segments, info = model.transcribe(
-            str(audio),
+            samples,
             language=language,
             word_timestamps=True,
             beam_size=1,
             vad_filter=True,
             vad_parameters=dict(min_silence_duration_ms=750, speech_pad_ms=250),
             initial_prompt=prompt,
+            **_anti_hallucination_options(model.transcribe),
         )
         raw_segments = [
             {
                 "start": segment.start,
                 "end": segment.end,
                 "text": segment.text,
+                "no_speech_prob": getattr(segment, "no_speech_prob", None),
+                "avg_logprob": getattr(segment, "avg_logprob", None),
+                "compression_ratio": getattr(segment, "compression_ratio", None),
                 "words": [
-                    {"start": word.start, "end": word.end, "word": word.word}
+                    {"start": word.start, "end": word.end, "word": word.word,
+                     "probability": getattr(word, "probability", None)}
                     for word in (segment.words or [])
                 ],
             }
@@ -133,6 +156,8 @@ def _transcribe_whisper_cli(
         model_name,
         "--word_timestamps",
         "True",
+        "--condition_on_previous_text",
+        "False",
         "--output_format",
         "json",
         "--output_dir",
@@ -161,14 +186,16 @@ def _build_transcript(raw_segments: list[dict[str, Any]], language: str | None) 
                 continue
             start = float(raw_word.get("start", 0.0))
             end = float(raw_word.get("end", start + 0.2))
-            words.append(Word(start=start, end=end, text=text))
+            words.append(Word(start=start, end=end, text=text, probability=_metric(raw_word.get("probability"))))
         text = str(raw.get("text", "")).strip()
         if not text and words:
             text = " ".join(word.text for word in words)
         start = float(raw.get("start", words[0].start if words else 0.0))
         end = float(raw.get("end", words[-1].end if words else start + 0.1))
         if text:
-            segments.append(Segment(start=start, end=end, text=text, words=words))
+            metrics = {name: value for name in ("no_speech_prob", "avg_logprob", "compression_ratio")
+                       if (value := _metric(raw.get(name))) is not None}
+            segments.append(Segment(start=start, end=end, text=text, words=words, asr=metrics or None))
     if not segments:
         raise NoSpeechError("Whisper no devolvió ningún segmento con texto")
     return Transcript(segments=segments, language=language, duration=segments[-1].end)

@@ -31,3 +31,36 @@ En una prueba de 112 s con dos bloques de transcripción y una espera estática,
 - Para pruebas remotas, usa un video autorizado en YouTube y uno en TikTok. Verifica primero la adquisición con conexión y luego repite la producción de clips sin conexión a partir de la sesión local.
 
 La validación automática comprueba estructura audiovisual, duración y extremos de audio y video. La calidad semántica no queda certificada por la validación. Las esperas con movimiento se preservan. Se requiere inspección humana para un corte arriesgado, una respuesta incompleta o una frase abandonada que no tenga un reinicio exacto confirmado. El render de versiones recodifica video en tramos con cortes y usa espacio temporal. En esta entrega no hubo medición sobre GPU, directos de varias horas ni pruebas reales de acceso a las plataformas.
+
+## Regresión B10.1 en la sesión de YouTube
+
+La validación de B10.1 pasó 185 pruebas unitarias y 12 de integración. Una prueba con faster-whisper 1.2.1, modelo tiny real en CPU, procesó offline un video sintético de 469 s con audio Opus y voz sintetizada después de 458,73 s. Eliminó 454,946 s y validó un MP4 de 14,053 s. Las muestras de voz equivalentes difirieron como máximo 0,1 dB y el desfase medido al final fue de 3 ms. Esta prueba y la regresión que inyecta deliberadamente texto en el silencio comprueban escenarios distintos. La sesión de YouTube y su v001 requieren validación en el equipo que conserva ambos archivos.
+
+Las mediciones aportadas ubican el silencio en el original y en v001 desde 0,001 s hasta 458,730479 s. Ambos tienen audio audible después de ese intervalo. B10.1 elimina el veto de transcripciones contradichas por silencio, vuelve a evaluar el contenido visual y produce una nueva versión. La duración de una edición depende de la evidencia observada y de los márgenes del perfil. El objetivo no es alcanzar una duración fija.
+
+Activa el entorno habitual y ejecuta desde un checkout con B10.1. Si tu checkout contiene cambios locales, usa un segundo worktree y deja la sesión en su ruta actual.
+
+```bash
+sesion=/home/bodegafresh/git/ai-local-clipping-b10/sesiones/prueba-youtube-01
+original="$sesion/source/IHmSRJTRTi0.mp4"
+
+python -m clipper "$original" --source-edit only \
+  --source-edit-session "$sesion" --source-edit-profile conservative \
+  --source-edit-validation full --force-stage transcript --resume
+
+python -m clipper "$sesion" --source-edit review
+```
+
+El comando usa el original verificado por la sesión, sin adquirir el video otra vez. Mantiene v001 y crea la siguiente versión disponible. Revisa `analysis/asr_validation.json`, `edit_plan.json` y `validation.json` antes de producir clips.
+
+Para aislar los síntomas de reproducción, prueba ambos archivos y el nuevo resultado con decodificación por software:
+
+```bash
+ffmpeg -nostdin -v error -xerror -hwaccel none -i "$original" \
+  -map 0:v:0 -map '0:a?' -f null -
+
+ffmpeg -nostdin -v error -xerror -hwaccel none -i "$sesion/versions/v001/edited.mp4" \
+  -map 0:v:0 -map '0:a?' -f null -
+```
+
+Para el nuevo resultado usa la ruta que imprime la aplicación. Un error que solo aparece en VLC con VA-API merece una prueba separada del reproductor y del driver. Los mensajes de VLC por sí solos no prueban corrupción. La validación de B10.1 conserva PTS/DTS legítimos y compara DTS por pista sin exigir orden de presentación de los B-frames.

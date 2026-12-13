@@ -242,6 +242,84 @@ class SourceEditWorkflow(unittest.TestCase):
         self.assertEqual(edited["avg_frame_rate"], original["avg_frame_rate"])
         self.assertNotEqual(edited["avg_frame_rate"], edited["r_frame_rate"])
 
+    def test_long_silent_intro_with_asr_hallucination_and_real_signal_afterwards(self):
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=navy:s=160x90:r=60",
+            "-f", "lavfi", "-i", "sine=f=440:r=48000", "-af", "volume=0:enable='lt(t,458.73)'",
+            "-t", "466", "-c:v", "libx264", "-threads", "2", "-preset", "ultrafast", "-c:a", "libopus",
+            str(self.source),
+        ], check=True, capture_output=True, timeout=90)
+        original_hash = file_hash(self.source)
+        self.speech.write_text(json.dumps({"duration": 466, "segments": [
+            {"start": 15, "end": 28, "text": "Suscríbete al canal. Suscríbete al canal."},
+            {"start": 460, "end": 464, "text": FIRST},
+        ]}), encoding="utf-8")
+        self.assertEqual(self.run_source("--source-edit", "only", "--transcript", self.speech,
+                                         "--source-edit-validation", "full"), 0)
+        version = self.session / "versions/v001"
+        evidence = json.loads((self.session / "analysis/asr_validation.json").read_text())
+        self.assertEqual([item["action"] for item in evidence["findings"]], ["discard"])
+        self.assertGreater(evidence["track_silences"][0][0][1], 458.7)
+        self.assertLess(evidence["track_silences"][0][0][1], 458.8)
+        self.assertIn("Suscríbete", (self.session / "analysis/transcript.raw.json").read_text())
+        self.assertNotIn("Suscríbete", (version / "edited_transcript.json").read_text())
+        self.assertEqual(json.loads((version / "edit_report.json").read_text())["cuts"], 1)
+        report = json.loads((version / "validation.json").read_text())
+        self.assertEqual(report["software_decode"], "passed")
+        self.assertTrue(report["dts_by_stream"])
+        self.assertFalse(list(version.glob("*.srt")))
+        self.assertTrue((version / "review" / "transcript.srt").is_file())
+        self.assertFalse(self.clips.exists())
+        self.assertEqual(file_hash(self.source), original_hash)
+
+    def test_exact_no_cut_copy_of_mkv_keeps_opus_and_uses_second_track_for_asr(self):
+        self.source = self.root / "obs.mkv"
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=navy:s=160x90:r=25",
+            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+            "-f", "lavfi", "-i", "sine=f=440:r=48000",
+            "-map", "0:v", "-map", "1:a", "-map", "2:a", "-t", "7", "-c:v", "libx264",
+            "-threads", "2", "-c:a", "libopus", str(self.source),
+        ], check=True, capture_output=True, timeout=30)
+        self.speech.write_text(json.dumps({"segments": [{"start": 1, "end": 6, "text": FIRST}]}), encoding="utf-8")
+        self.assertEqual(self.run_source("--source-edit", "only", "--transcript", self.speech), 0)
+        version = Session.open(self.session).select(None)
+        self.assertEqual(version.video.name, "edited.mkv")
+        self.assertEqual(file_hash(version.video), file_hash(self.source))
+        self.assertEqual(version.manifest["processing_status"], "NO_CHANGES")
+        analysis = json.loads((self.session / "analysis/asr_validation.json").read_text())
+        self.assertEqual(analysis["selected_audio_track"], 1)
+        self.assertEqual(analysis["findings"], [])
+
+    def test_multiple_silences_with_confirmed_incidental_pip(self):
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=navy:s=320x180:r=12",
+            "-f", "lavfi", "-i", "testsrc2=s=80x36:r=12",
+            "-f", "lavfi", "-i", "sine=f=440:r=48000",
+            "-filter_complex", "[0:v][1:v]overlay=W-w:H-h[v];[2:a]volume=0:enable='between(t,3,7)+between(t,10,15)'[a]",
+            "-map", "[v]", "-map", "[a]", "-t", "18", "-c:v", "libx264",
+            "-threads", "2", "-c:a", "aac", str(self.source),
+        ], check=True, capture_output=True, timeout=30)
+        self.speech.write_text(json.dumps({"segments": [
+            {"start": .2, "end": 2, "text": FIRST}, {"start": 7.5, "end": 9, "text": SECOND},
+            {"start": 15.5, "end": 17.5, "text": FIRST},
+        ]}), encoding="utf-8")
+        from clipper.vision import DiagramLayout
+
+        # Only the face classification is controlled. The motion, masks and A/V paths use real media.
+        pip = DiagramLayout(True, None, "bottom-right")
+        with patch("clipper.vision.detect_layout_cv", return_value=pip):
+            self.assertEqual(self.run_source("--source-edit", "only", "--transcript", self.speech,
+                                             "--source-edit-silence-threshold", "2",
+                                             "--source-edit-silence-retain", "1",
+                                             "--source-edit-validation", "full"), 0)
+        version = self.session / "versions/v001"
+        plan = json.loads((version / "edit_plan.json").read_text())
+        self.assertEqual(len(plan["removed"]), 2)
+        self.assertTrue(all("incidental_webcam" in item["evidence"] for item in plan["decisions"]))
+        validation = json.loads((version / "validation.json").read_text())
+        self.assertEqual(len(validation["visual_samples"]), 3)
+
     def test_offline_rejects_unavailable_remote_without_downloading(self):
         with patch("clipper.source_edit.session.download_video") as download:
             self.assertEqual(main(["https://youtu.be/example", *self.flags, "--source-edit", "only"]), 1)

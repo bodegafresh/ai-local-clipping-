@@ -16,6 +16,7 @@ from time import monotonic, perf_counter
 from typing import Any
 from urllib.parse import urlsplit
 
+from .asr_validation import VALIDATION_VERSION, intersect_silences, track_evidence, validate_asr
 from .audio_enrich import AudioEnrichment, enrich_transcript_with_audio
 from .checkpoints import (
     DEPENDENCIES, Checkpoints, atomic_json, atomic_write, default_cache_dir, destination_lock, file_hash, fingerprint,
@@ -612,7 +613,7 @@ def _run(
             raise ClipError(f"No existe el archivo: {video}")
         source = str(video)
     cache.video_sha = (
-        edited.manifest["hashes"]["edited.mp4"] if edited else session.source["source_sha256"] if session
+        edited.manifest["hashes"][edited.video.name] if edited else session.source["source_sha256"] if session
         else file_hash(video) if cache.root is not None else None
     )
     cache.source = f"url:{video.stem}" if url else "local"
@@ -634,10 +635,18 @@ def _run(
     duration = probe_duration(video)
     if not math.isfinite(duration) or duration <= 0:
         raise ClipError("La fuente tiene una duración inválida.")
-    streams = probe_streams(video) if editing else []
+    streams = probe_streams(video)
     if editing and not any(item["codec_type"] == "video" for item in streams):
         raise ClipError("La edición de fuente requiere una pista de video.")
-    source_has_audio = not editing or any(item["codec_type"] == "audio" for item in streams)
+    audio_tracks = sum(item["codec_type"] == "audio" for item in streams)
+    source_has_audio = bool(audio_tracks)
+    evidence_started = timer.start("acoustic_evidence")
+    audio_track, track_silences = track_evidence(video, audio_tracks, duration, cache)
+    timer.mark("acoustic_evidence", evidence_started)
+    silence_evidence = track_silences[audio_track] if track_silences else []
+    findings = []
+    resource_config.update({"audio_track": audio_track if audio_tracks else None,
+                            "audio_tracks": audio_tracks, "asr_validation": VALIDATION_VERSION})
     timer.mark("duracion", started)
     print(f"Video: {video.name} ({duration:.1f} s)")
 
@@ -676,10 +685,10 @@ def _run(
         print(f"VA-API: {encoder_device}")
 
     audio: Path | None = None
-    skip_cleaning = args.no_clean_audio or args.offline
+    skip_cleaning = args.no_clean_audio or args.offline or audio_track != 0
     audio_inputs = {
         "video": cache.video_sha, "mode": audio_mode, "clean": not skip_cleaning,
-        "isolate": args.isolate_vocals, "duration": duration, "algorithm": 1,
+        "isolate": args.isolate_vocals, "duration": duration, "algorithm": 1, "track": audio_track,
         "ffmpeg": binary_identity("ffmpeg") if cache.root is not None else None,
         "cleaners": [binary_identity(name) for name in ("deepFilter", "deep-filter", "demucs")]
         if cache.root is not None and audio_mode != "studio" and not skip_cleaning else None,
@@ -691,7 +700,7 @@ def _run(
         nonlocal audio
         if audio is None:
             started = timer.start("audio_prep")
-            audio = extract_audio(video, workdir) if skip_cleaning else preparar_audio_limpio(
+            audio = extract_audio(video, workdir, audio_track=audio_track) if skip_cleaning else preparar_audio_limpio(
                 video, workdir / "audio_limpio.wav", isolate_vocals=args.isolate_vocals, audio_mode=audio_mode,
                 workdir=workdir, warnings=warnings, duration=duration,
             )
@@ -705,7 +714,8 @@ def _run(
     if not edited and session_analysis and session_analysis.is_file() and "enrichment" not in cache.forced:
         try:
             payload = read_json(session_analysis)
-            if (isinstance(payload, dict) and isinstance(payload.get("payload"), dict)
+            if (isinstance(payload, dict) and payload.get("asr_version") == VALIDATION_VERSION
+                    and isinstance(payload.get("payload"), dict)
                     and payload.get("digest") == fingerprint(payload["payload"])):
                 previous_analysis = payload
             else:
@@ -720,8 +730,14 @@ def _run(
     raw_transcript = None
     if edited:
         enrichment = _source_enrichment(read_json(edited.enrichment_path), duration)
+        if edited.manifest.get("asr_version") != VALIDATION_VERSION:
+            checked, findings = validate_asr(enrichment.transcript, silence_evidence)
+            if findings:
+                enrichment = enrich_transcript_with_audio(checked, prepared_audio())
         print("Enriquecimiento y transcripción depurada reutilizados.")
     elif not source_has_audio:
+        if not editing:
+            raise ClipError("El archivo no contiene una pista de audio para transcribir.")
         enrichment = AudioEnrichment(Transcript([], duration=duration), {}, {})
     elif previous_analysis and args.source_edit == "off" and not args.transcript:
         enrichment = _source_enrichment(previous_analysis["payload"], duration)
@@ -738,6 +754,7 @@ def _run(
             raw_inputs = {
                 "audio": audio_inputs, "backend": args.whisper_backend, "model": args.whisper_model,
                 "language": args.whisper_language, "device": args.whisper_device, "prompt": args.whisper_prompt,
+                "decoder_policy": VALIDATION_VERSION,
                 "implementation": _package_versions("openai-whisper", "faster-whisper", "ctranslate2", "torch")
                 if cache.root is not None else None,
             }
@@ -746,7 +763,11 @@ def _run(
             previous_analysis["inputs"] == session_analysis_inputs
             or (not args.transcript and previous_analysis.get("whisper") == session_whisper_identity)
         )
-        raw = cache.get("transcript", raw_inputs) if not matching_analysis else previous_analysis["payload"]["transcript"]
+        raw = cache.get("transcript", raw_inputs)
+        if matching_analysis:
+            analysis_transcript = session.root / "analysis" / "transcript.raw.json"
+            if analysis_transcript.is_file():
+                raw = read_json(analysis_transcript)
         transcript = None
         if raw is not None:
             try:
@@ -794,7 +815,8 @@ def _run(
             cache.put("transcript", raw_inputs, asdict(transcript))
 
         raw_transcript = transcript
-        enrich_inputs = {"audio": audio_inputs, "transcript": asdict(transcript), "algorithm": 1}
+        transcript, findings = validate_asr(transcript, silence_evidence)
+        enrich_inputs = {"audio": audio_inputs, "transcript": asdict(transcript), "algorithm": VALIDATION_VERSION}
         saved = (previous_analysis["payload"] if matching_analysis else cache.get("enrichment", enrich_inputs))
         enrichment = None
         if saved is not None:
@@ -811,11 +833,25 @@ def _run(
             cache.put("enrichment", enrich_inputs, asdict(enrichment))
             timer.mark("audio_enrich", started)
             print("Enriquecimiento acústico aplicado")
+    if findings:
+        rejected = sum(item["action"] == "discard" for item in findings)
+        warning = f"Validación ASR: {rejected} segmentos descartados y {len(findings)-rejected} ajustados por evidencia original."
+        warnings.append(warning)
+        print(warning, file=sys.stderr)
+    timer.telemetry.resources["asr_evidence"] = {
+        "silence_intervals": len(silence_evidence), "affected_segments": len(findings),
+        "discarded_segments": sum(item["action"] == "discard" for item in findings),
+    }
     if editing:
         assert session is not None and session_analysis is not None
         with destination_lock(session.root / ".session.lock"):
             payload = asdict(enrichment)
-            atomic_json(session.root / "analysis" / "transcript.json", (raw_transcript or enrichment.transcript).to_dict())
+            atomic_json(session.root / "analysis" / "transcript.raw.json", asdict(raw_transcript or enrichment.transcript))
+            atomic_json(session.root / "analysis" / "transcript.json", enrichment.transcript.to_dict())
+            atomic_json(session.root / "analysis" / "asr_validation.json", {
+                "schema_version": VALIDATION_VERSION, "selected_audio_track": audio_track if audio_tracks else None,
+                "silence_floor_dbfs": -55, "track_silences": track_silences, "findings": findings,
+            })
             atomic_json(session.root / "analysis" / "media.json", {
                 "duration": duration, "source_sha256": session.source["source_sha256"],
                 "streams": [{key: item[key] for key in ("codec_type", "codec_name", "width", "height",
@@ -823,13 +859,14 @@ def _run(
                             for item in streams],
             })
             atomic_json(session_analysis, {"inputs": session_analysis_inputs, "payload": payload,
-                                           "whisper": session_whisper_identity,
+                                           "whisper": session_whisper_identity, "asr_version": VALIDATION_VERSION,
                                            "digest": fingerprint(payload)})
         settings = {
             "profile": args.source_edit_profile, "budget": args.source_edit_budget,
             "silence_threshold": args.source_edit_silence_threshold, "silence_retain": args.source_edit_silence_retain,
             "fillers": args.source_edit_fillers == "on", "repetitions": args.source_edit_repetitions == "on",
-            "visual": args.source_edit_visual,
+            "visual": args.source_edit_visual, "validation": args.source_edit_validation,
+            "verified_silences": intersect_silences(track_silences) if audio_tracks else None,
         }
         sample("before_source_edit")
         started = timer.start("source_edit")
@@ -849,7 +886,10 @@ def _run(
         timer.mark("source_edit", started)
         sample("after_source_edit")
         if edited:
-            print(f"Video depurado: {edited.video}")
+            processing = edited.manifest.get("processing_status", "VALIDATED")
+            if processing == "DEGRADED":
+                warnings.append("RESULTADO_DEGRADADO: la edición conservó intervalos ambiguos o requirió un fallback.")
+            print(f"Video depurado: {edited.video} ({processing})")
             print(f"Revisión: {edited.video.with_name('edit_report.html')}")
         if args.source_edit in {"plan", "only"}:
             timer.telemetry.resources["source_edit"] = {
@@ -862,7 +902,7 @@ def _run(
             source = str(video)
             duration = probe_duration(video)
             enrichment = _source_enrichment(read_json(edited.enrichment_path), duration)
-            cache.video_sha = edited.manifest["hashes"]["edited.mp4"]
+            cache.video_sha = edited.manifest["hashes"][edited.video.name]
             audio_inputs = {**audio_inputs, "video": cache.video_sha, "duration": duration}
             audio = None
             publication_domain = publication_domain or "edited"

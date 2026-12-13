@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+from tempfile import TemporaryDirectory
 from time import monotonic
 
 import numpy as np
@@ -64,27 +65,33 @@ def detect_silences(video: Path, duration: float, threshold: float) -> list[Inte
     return long_silences(result.stderr, threshold, duration)
 
 
-def visually_static(video: Path, interval: Interval) -> bool:
+def visually_static(video: Path, interval: Interval, *, ignore_corner: str | None = None) -> bool:
     """Conservatively protect motion, small text changes and decoder failures."""
     command = ["ffmpeg", "-nostdin", "-v", "error", "-ss", f"{interval.start:.6f}", "-i", str(video),
                "-t", f"{interval.duration:.6f}", "-an", "-vf", f"scale={WIDTH}:{HEIGHT},fps={SAMPLE_RATE}",
-               "-threads", "1", "-pix_fmt", "gray", "-f", "rawvideo", "-"]
+               "-threads", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
         assert process.stdout is not None
         previous = first = None
         count = 0
         try:
-            while frame := process.stdout.read(WIDTH * HEIGHT):
-                if len(frame) != WIDTH * HEIGHT:
+            frame_bytes = WIDTH * HEIGHT * 3
+            while frame := process.stdout.read(frame_bytes):
+                if len(frame) != frame_bytes:
                     return False
-                now = np.frombuffer(frame, dtype=np.uint8).astype(np.int16)
+                now = np.frombuffer(frame, dtype=np.uint8).reshape(HEIGHT, WIDTH, 3).astype(np.int16)
+                if ignore_corner:
+                    top, left = ignore_corner.split("-")
+                    rows = slice(0, int(HEIGHT * .26)) if top == "top" else slice(int(HEIGHT * .74), None)
+                    columns = slice(0, int(WIDTH * .30)) if left == "left" else slice(int(WIDTH * .70), None)
+                    now[rows, columns] = 0
                 count += 1
                 if first is None:
                     first = now
                 else:
                     for base in (first, previous):
                         changed = np.abs(now - base) >= 14
-                        if np.count_nonzero(changed) >= 14:
+                        if np.count_nonzero(changed.any(axis=2)) >= 14:
                             return False
                 previous = now
             return process.wait() == 0 and count >= max(2, int(interval.duration * SAMPLE_RATE) - 2)
@@ -94,11 +101,37 @@ def visually_static(video: Path, interval: Interval) -> bool:
 
 
 def cached_visual(video: Path, interval: Interval, cache: Checkpoints, digest: str) -> bool:
-    key = {"source": digest, "interval": asdict(interval), "contract": 1}
+    key = {"source": digest, "interval": asdict(interval), "contract": 2}
     saved = cache.get("source_edit_visual", key)
     if type(saved) is bool:
         return saved
     result = visually_static(video, interval)
+    cache.put("source_edit_visual", key, result)
+    return result
+
+
+def assess_silent_visual(video: Path, interval: Interval, cache: Checkpoints, digest: str) -> str:
+    if cached_visual(video, interval, cache, digest):
+        return "static"
+    key = {"source": digest, "interval": asdict(interval), "contract": "corner-1"}
+    saved = cache.get("source_edit_visual", key)
+    if isinstance(saved, str):
+        return saved
+    from ..vision import detect_layout_cv
+
+    result = "content_or_uncertain"
+    try:
+        # Require independent confirmation in both halves before treating PiP movement as incidental.
+        middle = (interval.start + interval.end) / 2
+        with TemporaryDirectory(prefix="source-edit-pip-") as directory:
+            first = detect_layout_cv(video, interval.start, middle, Path(directory), 1)
+            last = detect_layout_cv(video, middle, interval.end, Path(directory), 2)
+        if first.webcam_corner == last.webcam_corner != "none" and visually_static(
+            video, interval, ignore_corner=first.webcam_corner,
+        ):
+            result = "incidental_webcam"
+    except ClipError:
+        pass
     cache.put("source_edit_visual", key, result)
     return result
 
@@ -250,9 +283,10 @@ def analyze(
         else:
             silences = [Interval(**item) for item in cached]
     else:
-        silences = []
-        if not single_track:
-            warnings.append("La detección de silencios exige una pista de audio inequívoca.")
+        silences = [Interval(start, end) for start, end in (settings.get("verified_silences") or [])
+                    if end - start > settings["silence_threshold"]]
+        if not any(item["codec_type"] == "audio" for item in streams):
+            warnings.append("Fuente sin pista de audio. Se conserva el contenido visual.")
     decisions = []
     tokens = {}
     keep = settings["silence_retain"] / 2
@@ -261,13 +295,30 @@ def analyze(
         start = silence.start + keep
         if end - start < 0.12:
             continue
-        safe = (settings["visual"] != "off" and cached_visual(video, silence, cache, source_hash)
-                and not any(Interval(seg.start, seg.end).overlaps(silence) for seg in transcript.segments))
+        candidate = Interval(start, end)
+        speech = any(Interval(seg.start, seg.end).overlaps(candidate) for seg in transcript.segments)
+        verified = settings.get("verified_silences")
+        quiet = verified is None or any(lo <= start + .001 and hi >= end - .001 for lo, hi in verified)
+        visual_result = (assess_silent_visual(video, candidate, cache, source_hash)
+                         if settings["visual"] != "off" else "disabled")
+        static = visual_result in {"static", "incidental_webcam"}
+        safe = static and quiet and not speech
+        location = ("initial_silence" if silence.start < .15 else
+                    "final_silence" if duration - silence.end < .15 else "interior_silence")
+        reason = ("Silencio confirmado y movimiento limitado a una webcam PiP verificada."
+                  if safe and visual_result == "incidental_webcam" else
+                  "Silencio confirmado en el tramo candidato y escena estable." if safe else
+                  "La voz validada intersecta el tramo." if speech else
+                  "Hay señal acústica en el tramo al aplicar el umbral de confirmación." if not quiet else
+                  "Evaluación visual deshabilitada." if settings["visual"] == "off" else
+                  "El tramo contiene cambios visuales o no pudo inspeccionarse.")
+        if not safe:
+            warnings.append(f"Silencio {silence.start:.2f}–{silence.end:.2f} s conservado para revisión. {reason}")
         decisions.append(Decision(
             f"silence-{index}", start, end, "LONG_SILENCE" if safe else "UNCERTAIN_CONTENT",
             "SHORTEN" if safe else "REVIEW", "acoustic_analysis",
-            "Silencio sin voz transcrita y escena estable." if safe else "La evidencia disponible no permite recortar.",
-            0.95 if safe else None, ("silencedetect", "visual_sampling") if safe else ("silencedetect",),
+            reason, 0.95 if safe else None,
+            ("silencedetect", location, visual_result, "confirmed_quiet" if quiet else "signal_present"),
             "low" if safe else "unknown", "low" if safe else "unknown",
         ))
     candidates = token_candidates(transcript, settings["profile"], settings["fillers"], settings["repetitions"])
@@ -277,6 +328,14 @@ def analyze(
         eligible = candidates
     proposed = (suggest(client, eligible, settings["budget"], cache, source_hash, warnings)
                 if manual_ids is None else manual_ids)
+    if cache.telemetry:
+        cache.telemetry.resources["source_editor_evidence"] = {
+            "state": ("manual" if manual_ids is not None else "disabled" if not settings["budget"] else
+                      "no_candidates" if not eligible else "degraded" if any("SOURCE_EDITOR" in item for item in warnings)
+                      else "evaluated"),
+            "eligible": len(eligible), "proposed": len(proposed),
+            "silences": len(silences), "confirmed_cuts": sum(item.action == "SHORTEN" for item in decisions),
+        }
     inspected = 0
     for item, _ in candidates:
         modeled = item.id in proposed

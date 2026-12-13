@@ -28,6 +28,8 @@ def add_source_edit_options(parser: argparse.ArgumentParser) -> None:
     editing.add_argument("--source-edit-fillers", choices=("on", "off"), default="on")
     editing.add_argument("--source-edit-repetitions", choices=("on", "off"), default="on")
     editing.add_argument("--source-edit-visual", choices=("auto", "on", "off"), default="auto")
+    editing.add_argument("--source-edit-validation", choices=("quick", "full"), default="quick",
+                         help="full añade decodificación por software, verificación DTS y búsquedas")
     editing.add_argument("--source-edit-plan-in", type=Path)
     editing.add_argument("--source-edit-plan-out", type=Path)
     editing.add_argument("--source-edit-fallback", choices=("original", "error"), default="error")
@@ -84,7 +86,7 @@ def check_source_edit_destinations(args: argparse.Namespace, session: Session, v
 def clip_provenance(session: Session, edited: EditedSource | None, clip: ClipCandidate, intervals: list[Interval]) -> dict:
     return {
         "original_source_hash": session.source["source_sha256"],
-        "source_hash": edited.manifest["hashes"]["edited.mp4"] if edited else session.source["source_sha256"],
+        "source_hash": edited.manifest["hashes"][edited.video.name] if edited else session.source["source_sha256"],
         "session_id": session.source["session_id"], "source_version": edited.version if edited else "original",
         "edit_plan_hash": edited.manifest["edit_plan_sha256"] if edited else None,
         "source_edit_profile": edited.manifest.get("profile") if edited else None,

@@ -17,7 +17,8 @@ from .telemetry import RunTelemetry
 
 SCHEMA_VERSION = 1
 DEPENDENCIES = {
-    "transcript": (),
+    "acoustic_evidence": (),
+    "transcript": ("acoustic_evidence",),
     "enrichment": ("transcript",),
     "source_edit_acoustic": (),
     "source_edit_visual": (),
@@ -140,7 +141,7 @@ class Checkpoints:
         self._mutex = Lock()
 
     def enabled(self, stage: str) -> bool:
-        return self.root is not None and (self.resume or stage in ("transcript", "enrichment"))
+        return self.root is not None and (self.resume or stage in ("acoustic_evidence", "transcript", "enrichment"))
 
     def _path(self, stage: str, key: str) -> Path:
         assert self.root is not None

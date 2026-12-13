@@ -25,7 +25,7 @@ class SourceEditTests(unittest.TestCase):
         settings = {"silence_threshold": 90, "silence_retain": 4, "visual": "auto", "profile": "conservative",
                     "fillers": True, "repetitions": True, "budget": 0}
         with patch("clipper.source_edit.analysis.detect_silences", return_value=[Interval(2, 105)]), patch(
-            "clipper.source_edit.analysis.visually_static", side_effect=[False, True, True]
+            "clipper.source_edit.analysis.assess_silent_visual", side_effect=["content_or_uncertain", "static", "static"]
         ):
             for index, segments in enumerate(([], [Segment(20, 25, "Demostración.")], [])):
                 decisions, _ = analyze(Path("x"), 110, Transcript(segments), [{"codec_type": "audio"}], settings,

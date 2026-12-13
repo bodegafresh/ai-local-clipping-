@@ -21,7 +21,7 @@ clips "$video" --source-edit only --source-edit-session "$sesion" \
 clips "$sesion" --source-edit review
 ```
 
-Abre la ruta `edit_report.html` que muestra el CLI. El informe permite revisar el original, el MP4 depurado, la justificación y el contexto de cada corte. Busca las transiciones en las que la demo cambia de pantalla o aparece un resultado y escucha la primera y última sílaba de cada unión. Puedes cerrar el proceso y quedarte con `versions/v001/edited.mp4`.
+Abre la ruta `edit_report.html` que muestra el CLI. El informe permite revisar el original, el MP4 depurado, la justificación y el contexto de cada corte. Busca las transiciones en las que la demo cambia de pantalla o aparece un resultado y escucha la primera y última sílaba de cada unión. Puedes cerrar el proceso y quedarte con el archivo de video de la versión. Para un resultado sin cortes se conserva el contenedor original. Los subtítulos de revisión quedan en `review/transcript.srt` dentro de la versión.
 
 | Decisión | Comando |
 | --- | --- |

@@ -43,6 +43,7 @@ class Word:
     start: float
     end: float
     text: str
+    probability: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {"inicio": round(self.start, 3), "fin": round(self.end, 3), "texto": self.text}
@@ -54,6 +55,7 @@ class Segment:
     end: float
     text: str
     words: list[Word] = field(default_factory=list)
+    asr: dict[str, float] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -92,9 +94,13 @@ class Transcript:
                 word_end = _as_float(raw_word.get("fin", raw_word.get("end")))
                 word_text = str(raw_word.get("texto", raw_word.get("word", raw_word.get("text", "")))).strip()
                 if word_text:
-                    words.append(Word(word_start, word_end, word_text))
+                    words.append(Word(word_start, word_end, word_text, _as_optional_float(raw_word.get("probability"))))
             if text or words:
-                segments.append(Segment(start, end, text or " ".join(w.text for w in words), words))
+                metrics = raw.get("asr")
+                evidence = ({key: value for key in ("no_speech_prob", "avg_logprob", "compression_ratio")
+                             if (value := _as_optional_float(metrics.get(key))) is not None}
+                            if isinstance(metrics, dict) else None)
+                segments.append(Segment(start, end, text or " ".join(w.text for w in words), words, evidence))
         if not segments:
             raise ClipError("La transcripción no contiene segmentos válidos")
         return cls(
