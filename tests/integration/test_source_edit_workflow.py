@@ -320,6 +320,31 @@ class SourceEditWorkflow(unittest.TestCase):
         validation = json.loads((version / "validation.json").read_text())
         self.assertEqual(len(validation["visual_samples"]), 3)
 
+    def test_trim_silent_intro_explicitly_when_desktop_changes(self):
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=12",
+            "-f", "lavfi", "-i", "sine=f=440:r=48000",
+            "-af", "volume=0:enable='lt(t,8)'", "-t", "14",
+            "-c:v", "libx264", "-threads", "2", "-c:a", "aac", str(self.source),
+        ], check=True, capture_output=True, timeout=30)
+        fingerprint = file_hash(self.source)
+        self.speech.write_text(json.dumps({"segments": [{"start": 8.4, "end": 13, "text": FIRST}]}), encoding="utf-8")
+        flags = ("--source-edit", "only", "--source-edit-silence-threshold", "4",
+                 "--source-edit-silence-retain", "2")
+        self.assertEqual(self.run_source(*flags, "--transcript", self.speech), 0)
+        before = self.session / "versions/v001"
+        self.assertEqual(file_hash(before / "edited.mp4"), fingerprint)
+        self.assertEqual(self.run_source(*flags, "--source-edit-trim-silent-intro"), 0)
+        version = self.session / "versions/v002"
+        report = json.loads((version / "edit_report.json").read_text())
+        self.assertEqual(report["cuts"], 1)
+        self.assertAlmostEqual(report["edited_duration"], 8, delta=.2)
+        plan = json.loads((version / "edit_plan.json").read_text())
+        self.assertIn("explicit_intro_permission", plan["decisions"][0]["evidence"])
+        self.assertEqual(file_hash(self.source), fingerprint)
+        self.assertEqual(file_hash(before / "edited.mp4"), fingerprint)
+        self.assertFalse(self.clips.exists())
+
     def test_offline_rejects_unavailable_remote_without_downloading(self):
         with patch("clipper.source_edit.session.download_video") as download:
             self.assertEqual(main(["https://youtu.be/example", *self.flags, "--source-edit", "only"]), 1)

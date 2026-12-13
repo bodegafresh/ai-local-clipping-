@@ -64,3 +64,17 @@ ffmpeg -nostdin -v error -xerror -hwaccel none -i "$sesion/versions/v001/edited.
 ```
 
 Para el nuevo resultado usa la ruta que imprime la aplicación. Un error que solo aparece en VLC con VA-API merece una prueba separada del reproductor y del driver. Los mensajes de VLC por sí solos no prueban corrupción. La validación de B10.1 conserva PTS/DTS legítimos y compara DTS por pista sin exigir orden de presentación de los B-frames.
+
+### Si el silencio inicial quedó en REVIEW
+
+Si ya viste el inicio y los cambios de pantalla de ese tramo se pueden descartar, puedes autorizar solo el recorte del silencio de apertura. La opción conserva los márgenes del perfil, exige confirmación acústica, protege la voz validada y deja intacta la regla visual de los silencios intermedios y del final. Un archivo completamente silencioso no obtiene esta excepción.
+
+```bash
+python -m clipper "$original" --source-edit only \
+  --source-edit-session "$sesion" --source-edit-profile conservative \
+  --source-edit-trim-silent-intro --source-edit-validation full --resume
+
+python -m clipper "$sesion" --source-edit review
+```
+
+La decisión aparece con la evidencia `explicit_intro_permission`. Si se acepta exactamente el candidato de 2,00–456,73 s de la sesión de regresión, la duración prevista ronda los 821,02 s. Verifica el intervalo, la duración y la primera frase en el nuevo informe.

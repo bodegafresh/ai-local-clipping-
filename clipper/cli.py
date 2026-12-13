@@ -864,6 +864,7 @@ def _run(
         settings = {
             "profile": args.source_edit_profile, "budget": args.source_edit_budget,
             "silence_threshold": args.source_edit_silence_threshold, "silence_retain": args.source_edit_silence_retain,
+            "trim_silent_intro": args.source_edit_trim_silent_intro,
             "fillers": args.source_edit_fillers == "on", "repetitions": args.source_edit_repetitions == "on",
             "visual": args.source_edit_visual, "validation": args.source_edit_validation,
             "verified_silences": intersect_silences(track_silences) if audio_tracks else None,

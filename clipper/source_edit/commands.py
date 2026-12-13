@@ -25,6 +25,8 @@ def add_source_edit_options(parser: argparse.ArgumentParser) -> None:
     editing.add_argument("--source-edit-budget", type=float, default=90)
     editing.add_argument("--source-edit-silence-threshold", type=float, default=90)
     editing.add_argument("--source-edit-silence-retain", type=float, default=4)
+    editing.add_argument("--source-edit-trim-silent-intro", action="store_true",
+                         help="Autoriza cortar el silencio confirmado del inicio aunque cambie la imagen")
     editing.add_argument("--source-edit-fillers", choices=("on", "off"), default="on")
     editing.add_argument("--source-edit-repetitions", choices=("on", "off"), default="on")
     editing.add_argument("--source-edit-visual", choices=("auto", "on", "off"), default="auto")
@@ -49,6 +51,8 @@ def validate_source_edit_options(parser: argparse.ArgumentParser, args: argparse
         parser.error("Elige una versión existente con --source-edit off o review")
     if (args.source_edit_plan_in or args.source_edit_plan_out) and args.source_edit not in {"plan", "only", "on"}:
         parser.error("El plan requiere --source-edit plan, only u on")
+    if args.source_edit_trim_silent_intro and args.source_edit not in {"plan", "only", "on"}:
+        parser.error("--source-edit-trim-silent-intro requiere --source-edit plan, only u on")
     if (args.source_edit_action or args.source_edit_evaluation) and args.source_edit != "review":
         parser.error("La gestión de revisiones requiere --source-edit review")
     if args.source_edit == "off" and args.source_edit_version and args.clip_source is None:

@@ -299,13 +299,20 @@ def analyze(
         speech = any(Interval(seg.start, seg.end).overlaps(candidate) for seg in transcript.segments)
         verified = settings.get("verified_silences")
         quiet = verified is None or any(lo <= start + .001 and hi >= end - .001 for lo, hi in verified)
-        visual_result = (assess_silent_visual(video, candidate, cache, source_hash)
-                         if settings["visual"] != "off" else "disabled")
-        static = visual_result in {"static", "incidental_webcam"}
-        safe = static and quiet and not speech
         location = ("initial_silence" if silence.start < .15 else
                     "final_silence" if duration - silence.end < .15 else "interior_silence")
-        reason = ("Silencio confirmado y movimiento limitado a una webcam PiP verificada."
+        authorized_intro = (
+            settings.get("trim_silent_intro", False) and location == "initial_silence"
+            and silence.end < duration - .15 and verified is not None and quiet and not speech
+        )
+        visual_result = ("explicit_intro_permission" if authorized_intro else
+                         assess_silent_visual(video, candidate, cache, source_hash)
+                         if settings["visual"] != "off" else "disabled")
+        static = visual_result in {"static", "incidental_webcam"}
+        safe = authorized_intro or (static and quiet and not speech)
+        reason = ("Recorte explícito del silencio inicial confirmado. Se aceptan posibles cambios en la imagen."
+                  if authorized_intro else
+                  "Silencio confirmado y movimiento limitado a una webcam PiP verificada."
                   if safe and visual_result == "incidental_webcam" else
                   "Silencio confirmado en el tramo candidato y escena estable." if safe else
                   "La voz validada intersecta el tramo." if speech else
@@ -316,10 +323,10 @@ def analyze(
             warnings.append(f"Silencio {silence.start:.2f}–{silence.end:.2f} s conservado para revisión. {reason}")
         decisions.append(Decision(
             f"silence-{index}", start, end, "LONG_SILENCE" if safe else "UNCERTAIN_CONTENT",
-            "SHORTEN" if safe else "REVIEW", "acoustic_analysis",
-            reason, 0.95 if safe else None,
+            "SHORTEN" if safe else "REVIEW", "human_override" if authorized_intro else "acoustic_analysis",
+            reason, 0.95 if safe and not authorized_intro else None,
             ("silencedetect", location, visual_result, "confirmed_quiet" if quiet else "signal_present"),
-            "low" if safe else "unknown", "low" if safe else "unknown",
+            "low" if safe else "unknown", "unknown" if authorized_intro or not safe else "low",
         ))
     candidates = token_candidates(transcript, settings["profile"], settings["fillers"], settings["repetitions"])
     if settings["profile"] == "conservative":

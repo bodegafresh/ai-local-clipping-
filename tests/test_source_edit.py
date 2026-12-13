@@ -32,6 +32,30 @@ class SourceEditTests(unittest.TestCase):
                                        Mock(), Checkpoints(None), "sha", [])
                 self.assertEqual(decisions[0].action, "REVIEW" if index < 2 else "SHORTEN")
 
+    def test_explicit_intro_cut_still_requires_quiet_and_subsequent_content(self):
+        settings = {"silence_threshold": 90, "silence_retain": 4, "visual": "auto", "profile": "conservative",
+                    "fillers": False, "repetitions": False, "budget": 0, "trim_silent_intro": True,
+                    "verified_silences": [(0, 460)]}
+        cases = [
+            (Interval(.001, 458.73), [], [(0, 460)], "SHORTEN"),
+            (Interval(.001, 458.73), [Segment(10, 11, "Voz válida.")], [(0, 460)], "REVIEW"),
+            (Interval(.001, 458.73), [], [(0, 90)], "REVIEW"),
+            (Interval(.001, 500), [], [(0, 500)], "REVIEW"),
+            (Interval(20, 458.73), [], [(0, 460)], "REVIEW"),
+            (Interval(.001, 458.73), [], None, "REVIEW"),
+        ]
+        for silence, segments, verified, expected in cases:
+            with self.subTest(silence=silence, segments=segments, verified=verified), patch(
+                "clipper.source_edit.analysis.detect_silences", return_value=[silence]
+            ), patch("clipper.source_edit.analysis.assess_silent_visual", return_value="content_or_uncertain") as visual:
+                decisions, _ = analyze(Path("x"), 500, Transcript(segments), [{"codec_type": "audio"}],
+                                       {**settings, "verified_silences": verified}, Mock(), Checkpoints(None), "sha", [])
+                self.assertEqual(decisions[0].action, expected)
+                if expected == "SHORTEN":
+                    visual.assert_not_called()
+                    self.assertEqual(decisions[0].origin, "human_override")
+                    self.assertIn("explicit_intro_permission", decisions[0].evidence)
+
     def test_timeline_maps_seams_and_discontinuous_ranges(self):
         timeline = Timeline(80, [Interval(5, 20), Interval(25, 60)])
         self.assertEqual(timeline.edited_duration, 30)
