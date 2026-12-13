@@ -122,6 +122,8 @@ class EditorialFeatures:
     model: str | None = None
     model_digest: str | None = None
     prompt_hash: str | None = None
+    source_kind: str | None = None
+    source_edit_profile: str | None = None
 
 
 @dataclass(frozen=True)

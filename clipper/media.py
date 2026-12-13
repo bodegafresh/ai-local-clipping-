@@ -148,6 +148,7 @@ def extract_audio(
     *,
     sample_rate: int = 16000,
     filename: str = "audio_16k.wav",
+    audio_track: int | None = None,
     start: float | None = None,
     duration: float | None = None,
 ) -> Path:
@@ -167,6 +168,7 @@ def extract_audio(
     command += [
         "-i",
         str(video),
+        *(["-map", f"0:a:{audio_track}"] if audio_track is not None else []),
         "-vn",
         "-ac",
         "1",

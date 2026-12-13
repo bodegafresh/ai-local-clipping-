@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 _SCOPE: ContextVar[tuple[str, str] | None] = ContextVar("inference_scope", default=None)
 _ENDPOINTS = {"/api/generate", "/api/chat", "/api/tags", "/api/show", "/api/ps", "/api/version"}
-_ROLES = {"selector", "ranking", "editorial", "vision", "subtitles", "discovery"}
+_ROLES = {"selector", "ranking", "editorial", "vision", "subtitles", "source_editor", "social_analyst", "discovery"}
 _STATES = {"complete", "degraded", "failed", "cancelled", "reused", "skipped"}
 _EVENTS = {
     "block_planned", "block_started", "block_complete", "block_failed", "block_split", "retry",
@@ -28,7 +28,7 @@ _REASONS = {
     "incomplete", "invalid_json", "invalid_schema", "schema_unsupported", "request_budget", "unexpected",
     "low_word_count", "mic_check", "quality_gate", "heuristic", "editorial", "visual", "subtitles", "encoder",
     "bounded_time", "missing_model", "disabled", "not_applicable", "deduplicated", "diversity",
-    "corrupt", "miss", "hit", "write", "forced", "bypassed", "outside_block", "invalid_score",
+    "original", "corrupt", "miss", "hit", "write", "forced", "bypassed", "outside_block", "invalid_score",
 }
 _TIMINGS = {"face", "layout_cv", "subtitulos", "ffmpeg_render", "metadata"}
 

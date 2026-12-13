@@ -243,6 +243,20 @@ clips-social dashboard
 
 Consulta la [guía operativa B09](docs/b09/README.md) para OAuth, Fedora, plantillas, restricciones de las métricas y perfiles de feedback.
 
+## B10 · Edición local del video largo
+
+Edición opcional de grabaciones para conservar un video depurado y, cuando lo decidas, generar clips desde el original o desde una versión concreta. Puedes completar todo el flujo con archivos locales y sin publicación.
+
+```bash
+clips grabacion.mkv --source-edit only --source-edit-session ./sesiones/demo --resume
+clips ./sesiones/demo --source-edit review
+clips ./sesiones/demo --source-edit-session ./sesiones/demo --clip-source edited \
+  --source-edit-version v001 --style educar --render-dir ./clips-depurado \
+  -o ./clips-depurado/clips.json --resume
+```
+
+Consulta la [guía B10](docs/b10/README.md) para revisar el resultado, volver al original, editar un plan, trabajar sin Internet y activar la edición automática.
+
 ## Pruebas
 
 ```bash

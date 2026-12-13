@@ -18,7 +18,7 @@ class AudioEnrichment:
     events: dict[int, list[str]] = field(default_factory=dict)
 
 
-def _read_wav(path: Path) -> tuple[int, np.ndarray]:
+def read_pcm_wav(path: Path) -> tuple[int, np.ndarray]:
     try:
         with wave.open(str(path), "rb") as handle:
             sample_rate = handle.getframerate()
@@ -72,7 +72,7 @@ def enrich_transcript_with_audio(
     emphasis_ratio: float = 1.35,
     reaction_ratio: float = 1.4,
 ) -> AudioEnrichment:
-    sample_rate, samples = _read_wav(audio)
+    sample_rate, samples = read_pcm_wav(audio)
     duration = len(samples) / sample_rate
     segments = sorted(transcript.segments, key=lambda item: item.start)
     segment_rms = [

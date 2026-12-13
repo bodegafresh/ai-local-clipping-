@@ -762,7 +762,9 @@ class FasterWhisperTests(unittest.TestCase):
 
         fake_module = types.ModuleType("faster_whisper")
         fake_module.WhisperModel = lambda *args, **kwargs: FakeModel()
-        with patch.dict(sys.modules, {"faster_whisper": fake_module}):
+        with patch.dict(sys.modules, {"faster_whisper": fake_module}), patch(
+            "clipper.transcribe.read_pcm_wav", return_value=(16000, [0.0] * 16000)
+        ):
             transcript = _transcribe_faster_whisper(Path("audio.wav"), "small", "es", "cpu")
 
         self.assertEqual(transcript.segments[0].text, "hola")
