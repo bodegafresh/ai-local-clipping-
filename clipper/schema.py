@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -356,6 +356,32 @@ def _without_links(text: str) -> str:
     return re.sub(r"(?:https?://|www\.)[^\s<>]+", "", text, flags=re.I).strip()
 
 
+_EXTERNAL_CTA = re.compile(
+    r"\b(?:link|enlace) en (?:la descripción|el primer comentario|mi bio)\b|"
+    r"\b(?:mira|ve|revisa|encuentra|puedes ver) (?:el |la )?(?:video|directo|demo|explicación)"
+    r" (?:complet[oa] )?(?:en (?:youtube|mi canal|la descripción)|relacionad[oa])\b|"
+    r"\b(?:video|directo) complet[oa] en (?:youtube|mi canal|la descripción)\b",
+    re.IGNORECASE,
+)
+
+
+def _publication_description(text: str, source_url: str | None) -> str:
+    text = _without_links(text)
+    if normalize_source_url(source_url):
+        return text
+    lines = []
+    removed = False
+    for line in text.splitlines():
+        sentences = re.split(r"(?<=[.!?])\s+", line)
+        kept = [sentence for sentence in sentences if not _EXTERNAL_CTA.search(sentence)]
+        lines.append(" ".join(kept))
+        removed |= len(kept) != len(sentences)
+    cleaned = "\n".join(line for line in lines if line).strip()
+    if removed and not _QUESTION.search(cleaned.split("\n")[-1]):
+        cleaned = "\n".join(filter(None, (cleaned, _CTA["auto"])))
+    return cleaned
+
+
 def _trim_hook_end(words: list[str]) -> list[str]:
     while words and words[-1].casefold() in _HOOK_TRAILING_WORDS:
         words.pop()
@@ -623,6 +649,7 @@ def build_output(
     framing_modes: list[str] | None = None,
     style: str = "auto",
     source_url: str | None = None,
+    publication_starts: list[float] | None = None,
     timings: dict[str, float] | None = None,
     render_details: list[dict[str, float]] | None = None,
 ) -> dict[str, Any]:
@@ -635,12 +662,13 @@ def build_output(
         srt_file = render_dir / f"{clip_id}.srt" if render_dir else None
         metadata_file = render_dir / f"{clip_id}.json" if render_dir else None
         text_file = render_dir / f"{clip_id}.txt" if render_dir else None
-        link = source_url_with_timestamp(source_url, clip.start)
-        stamp = format_short_timestamp(clip.start)
+        publication_clip = replace(clip, start=publication_starts[index - 1]) if publication_starts else clip
+        link = source_url_with_timestamp(source_url, publication_clip.start)
+        stamp = format_short_timestamp(publication_clip.start)
         hashtags = _hashtags(clip.hashtags or social_tags(clip.tags))
-        publication = publication_fields(clip, source_url)
+        publication = publication_fields(publication_clip, source_url)
         title = publication["tiktok"]["titulo"]
-        description = _without_links(clip.descripcion_redes or clip.description)
+        description = _publication_description(clip.descripcion_redes or clip.description, source_url)
         rendered_clips.append(
             {
                 "id": clip_id,
@@ -668,8 +696,8 @@ def build_output(
                 "source_url": normalize_source_url(source_url),
                 "source_url_timestamp": link,
                 "source_timestamp": stamp if link else None,
-                "texto_publicacion": clip_post_text(clip, source_url),
-                "primer_comentario_fijado": primer_comentario_fijado(clip, source_url),
+                "texto_publicacion": clip_post_text(publication_clip, source_url),
+                "primer_comentario_fijado": primer_comentario_fijado(publication_clip, source_url),
                 "formato": {
                     "relacion_aspecto": "9:16",
                     "resolucion": "1080x1920",
@@ -743,10 +771,13 @@ def normalize_source_url(value: str | None) -> str | None:
     url = value.strip()
     if not url:
         return None
-    parsed = urlsplit(url)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    try:
+        parsed = urlsplit(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+            return None
+        return url
+    except ValueError:
         return None
-    return url
 
 
 def source_url_with_timestamp(source_url: str | None, start: float) -> str | None:
@@ -762,7 +793,7 @@ def source_url_with_timestamp(source_url: str | None, start: float) -> str | Non
         if video_id:
             query.append(("t", f"{seconds}s"))
             return urlunsplit(("https", "youtu.be", f"/{video_id}", urlencode(query), ""))
-    if host.endswith("youtube.com"):
+    if host in {"youtube.com", "www.youtube.com", "m.youtube.com"}:
         params = dict(query)
         video_id = params.get("v")
         if not video_id:
@@ -774,28 +805,30 @@ def source_url_with_timestamp(source_url: str | None, start: float) -> str | Non
             ordered.extend((key, value) for key, value in query if key != "v")
             ordered.append(("t", f"{seconds}s"))
             return urlunsplit(("https", "www.youtube.com", "/watch", urlencode(ordered), ""))
-    query.append(("t", f"{seconds}s"))
-    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query), parsed.fragment))
+    return None
 
 
 def primer_comentario_fijado(clip: ClipCandidate, source_url: str | None) -> str | None:
     link = source_url_with_timestamp(source_url, clip.start)
     if not link:
-        return None
+        direct = normalize_source_url(source_url)
+        return f"📌 Video de referencia 👉 {direct}" if direct else None
     stamp = format_short_timestamp(clip.start)
     return f"📌 Mira el fragmento completo desde el minuto {stamp} aquí 👉 {link}"
 
 
 def publication_fields(clip: ClipCandidate, source_url: str | None = None) -> dict[str, Any]:
     title = _without_links(clip.titulo_corto or clip.title)
-    description = _without_links(clip.descripcion_redes or clip.description)
+    description = _publication_description(clip.descripcion_redes or clip.description, source_url)
     stamp = format_short_timestamp(clip.start)
-    attribution = f"🎥 Directo completo (minuto {stamp}) en YouTube: @bodegafresh_dev"
+    host = (urlsplit(source_url).hostname or "").lower() if normalize_source_url(source_url) else ""
+    youtube = host in {"youtu.be", "www.youtu.be", "youtube.com", "www.youtube.com", "m.youtube.com"}
+    attribution = f"🎥 Directo completo (minuto {stamp}) en YouTube: @bodegafresh_dev" if youtube else None
     body = "\n\n".join(filter(None, [description, attribution, _hashtags((clip.hashtags if len(clip.hashtags) in (4, 5) else social_tags(clip.hashtags or clip.tags)))]))
     return {
         "descripcion_sin_link": body,
         "primer_comentario_link": primer_comentario_fijado(clip, source_url),
-        "youtube_video_relacionado": f"Vincula el directo mediante Video relacionado; minuto {stamp}.",
+        "youtube_video_relacionado": f"Vincula el directo mediante Video relacionado; minuto {stamp}." if youtube else None,
         "tiktok": {"titulo": title[:150], "descripcion": body},
         "instagram_reels": {"titulo": title[:220], "descripcion": body},
         "youtube_shorts": {"titulo": title[:100], "descripcion": body, "tags": ", ".join(clip.tags)},
@@ -804,12 +837,16 @@ def publication_fields(clip: ClipCandidate, source_url: str | None = None) -> di
 
 def clip_post_text(clip: ClipCandidate, source_url: str | None = None) -> str:
     pub = publication_fields(clip, source_url)
-    return "\n\n".join([
+    sections = [
         "=== TÍTULO ===\n" + pub["tiktok"]["titulo"],
         "=== TIKTOK / INSTAGRAM REELS / YOUTUBE SHORTS (SIN URL EXTERNA) ===\n" + pub["descripcion_sin_link"],
-        "=== PRIMER COMENTARIO FIJADO (FACEBOOK REELS / X / LINKEDIN) ===\n" + (pub["primer_comentario_link"] or "Sin URL de origen."),
-        "=== YOUTUBE STUDIO (VIDEO RELACIONADO) ===\n" + pub["youtube_video_relacionado"],
-    ]) + "\n"
+    ]
+    if pub["primer_comentario_link"]:
+        sections.append("=== PRIMER COMENTARIO FIJADO (FACEBOOK REELS / X / LINKEDIN) ===\n"
+                        + pub["primer_comentario_link"])
+    if pub["youtube_video_relacionado"]:
+        sections.append("=== YOUTUBE STUDIO (VIDEO RELACIONADO) ===\n" + pub["youtube_video_relacionado"])
+    return "\n\n".join(sections) + "\n"
 
 
 def write_clip_text(path: Path, clip: ClipCandidate, source_url: str | None = None) -> None:
@@ -1203,13 +1240,13 @@ def clip_metadata(clip: ClipCandidate, index: int, source_url: str | None = None
         "subestilo": clip.subestilo,
         "hook_visual_pantalla": clip.hook_visual_pantalla,
         "titulo_corto": _without_links(clip.titulo_corto or clip.title),
-        "descripcion_redes": _without_links(clip.descripcion_redes or clip.description),
+        "descripcion_redes": _publication_description(clip.descripcion_redes or clip.description, source_url),
         "razon": clip.reason,
         "hashtags": clip.hashtags or social_tags(clip.tags),
         "gancho_3s": clip.gancho_3s,
         "source_url": normalize_source_url(source_url),
         "source_url_timestamp": source_url_with_timestamp(source_url, clip.start),
-        "source_timestamp": format_short_timestamp(clip.start) if source_url else None,
+        "source_timestamp": format_short_timestamp(clip.start) if source_url_with_timestamp(source_url, clip.start) else None,
         "texto_publicacion": clip_post_text(clip, source_url),
         "primer_comentario_fijado": primer_comentario_fijado(clip, source_url),
     }

@@ -19,6 +19,11 @@ SCHEMA_VERSION = 1
 DEPENDENCIES = {
     "transcript": (),
     "enrichment": ("transcript",),
+    "source_edit_acoustic": (),
+    "source_edit_visual": (),
+    "source_edit_analysis": ("source_edit_acoustic", "source_edit_visual", "enrichment"),
+    "source_edit_render": ("source_edit_analysis",),
+    "source_edit_validation": ("source_edit_render",),
     "selection": ("enrichment",),
     "ranking": ("selection",),
     "vision": ("ranking",),

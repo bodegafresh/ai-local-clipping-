@@ -12,7 +12,8 @@ from .models import Experiment, ExperimentAssignment, SocialError, VIDEO_METRICS
 from .repository import encode, rows
 
 DIMENSIONS = ("topic", "duration", "style", "hook_type", "cta_type", "model", "model_digest", "prompt_hash",
-              "pipeline_version", "has_face", "diagram", "subtitles", "composition", "weekday", "hour", "hashtag")
+              "pipeline_version", "has_face", "diagram", "subtitles", "composition", "weekday", "hour", "hashtag",
+              "source_kind", "source_edit_profile")
 OUTCOMES = (*VIDEO_METRICS, "engagement_rate", "comment_rate", "like_rate", "share_rate", "average_watch_ratio")
 LOCAL_ZONE = "America/Santiago"
 

@@ -7,6 +7,10 @@ from typing import Any
 from .media import require_binary, run
 from .schema import ClipError, Segment, Transcript, Word
 
+class NoSpeechError(ClipError):
+    pass
+
+
 DEFAULT_WHISPER_PROMPT = (
     "Transcripción en español de Chile sobre desarrollo de software, Linux, Fedora, "
     "Python, C++, FFmpeg, UDP, WebSockets, GitHub, APIs, Whisper y Ollama."
@@ -106,6 +110,8 @@ def _transcribe_faster_whisper(
             for segment in segments
         ]
         return _build_transcript(raw_segments, info.language or language)
+    except NoSpeechError:
+        raise
     except Exception as exc:
         raise ClipError(f"Error al transcribir con faster-whisper: {exc}") from exc
 
@@ -164,5 +170,5 @@ def _build_transcript(raw_segments: list[dict[str, Any]], language: str | None) 
         if text:
             segments.append(Segment(start=start, end=end, text=text, words=words))
     if not segments:
-        raise ClipError("Whisper no devolvió ningún segmento con texto")
+        raise NoSpeechError("Whisper no devolvió ningún segmento con texto")
     return Transcript(segments=segments, language=language, duration=segments[-1].end)

@@ -197,7 +197,8 @@ def dashboard(db, query, csrf, message=None):
     window = query.get("window") or "24h"
     windows = [(x, x) for x in ("1h", "6h", "12h", "24h", "48h", "72h", "7d", "14d", "30d")]
     labels = dict(zip(DIMENSIONS, ("Tema","Duración","Estilo","Gancho","CTA","Modelo","Digest","Prompt","Versión",
-                                   "Rostro","Diagrama","Subtítulos","Composición","Día","Hora","Hashtag")))
+                                   "Rostro","Diagrama","Subtítulos","Composición","Día","Hora","Hashtag",
+                                   "Fuente efectiva","Perfil de edición")))
     filters = f"""
     <form class="filters" method="get">
       <label>Cuenta<select name="account">{_options(choices, account_id, blank="Todas")}</select></label>

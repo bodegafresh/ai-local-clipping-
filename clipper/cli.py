@@ -4,6 +4,7 @@ import argparse
 from importlib.metadata import PackageNotFoundError, version
 from hashlib import sha256
 import json
+import math
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
@@ -13,8 +14,9 @@ import tempfile
 from pathlib import Path
 from time import monotonic, perf_counter
 from typing import Any
+from urllib.parse import urlsplit
 
-from .audio_enrich import enrich_transcript_with_audio
+from .audio_enrich import AudioEnrichment, enrich_transcript_with_audio
 from .checkpoints import (
     DEPENDENCIES, Checkpoints, atomic_json, atomic_write, default_cache_dir, destination_lock, file_hash, fingerprint,
 )
@@ -62,8 +64,15 @@ from .schema import (
     clip_post_text,
     write_json,
 )
+from .source_edit.analysis import probe_streams
+from .source_edit.commands import (
+    add_source_edit_options, check_source_edit_destinations, clip_provenance, review_source_edit,
+    validate_source_edit_options,
+)
+from .source_edit.plan import Interval
+from .source_edit.session import Session, read_json
 from .telemetry import RunTelemetry, inference_scope
-from .transcribe import DEFAULT_WHISPER_PROMPT, transcribe_audio
+from .transcribe import DEFAULT_WHISPER_PROMPT, NoSpeechError, transcribe_audio
 from .vision import detect_layout_cv, find_vision_model, refine_candidates
 
 
@@ -118,6 +127,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="URL original del video para enlazar cada clip con minuto exacto (YouTube/Youtu.be)",
     )
+    add_source_edit_options(parser)
     parser.add_argument("-o", "--output", default="clips.json", help="Archivo JSON de salida")
     parser.add_argument("--clips", type=int, default=5, help="Número máximo de clips")
     parser.add_argument("--feedback-profile", type=Path, help="Perfil editorial activo aprobado en clips-social")
@@ -395,6 +405,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.min_clip_words is not None and args.min_clip_words < 1:
         parser.error("--min-clip-words debe ser positivo")
+    validate_source_edit_options(parser, args)
+    if args.source_edit == "on" and not args.render_dir:
+        destination = Path(args.output).expanduser().resolve()
+        args.render_dir = str(destination.with_name(f"{destination.stem}.media"))
     if args.no_cache and (args.force_stage or args.cache_dir):
         parser.error("--no-cache es incompatible con --force-stage y --cache-dir")
     workdir = Path(tempfile.mkdtemp(prefix="ai-local-clipping-"))
@@ -412,8 +426,13 @@ def main(argv: list[str] | None = None) -> int:
     with ExitStack() as locks_held:
         try:
             output = Path(args.output).expanduser().resolve()
-            report = output.with_suffix(".run.json")
-            protected = [args.transcript, args.transcript_out, None if is_url(args.input) else args.input]
+            report = output.with_suffix(".source-edit.run.json" if args.source_edit in {"plan", "only", "review"}
+                                        else ".run.json")
+            original = None if is_url(args.input) else Path(args.input).expanduser().resolve()
+            readonly = {Path(item).expanduser().resolve() for item in (args.transcript, original) if item}
+            if output in readonly or (args.transcript_out and args.transcript_out.expanduser().resolve() == original):
+                raise ClipError("Una salida apunta a un archivo de entrada.")
+            protected = [args.transcript, args.transcript_out, original]
             if any(item and Path(item).expanduser().resolve() == report for item in protected):
                 raise ClipError("El informe de ejecución se superpone con otro archivo de entrada o salida.")
             locks = {path.with_name(f".{path.name}.lock") for path in (output, report)}
@@ -422,7 +441,15 @@ def main(argv: list[str] | None = None) -> int:
                 if target == output:
                     raise ClipError("--transcript-out debe tener una ruta distinta de --output")
                 locks.add(target.with_name(f".{target.name}.lock"))
-            if args.render_dir:
+            if args.source_edit_plan_out:
+                plan_out = args.source_edit_plan_out.expanduser().resolve()
+                if plan_out in {output, report} or plan_out in readonly:
+                    raise ClipError("El plan requiere una ruta distinta de las entradas y otras salidas.")
+                locks.add(plan_out.with_name(f".{plan_out.name}.lock"))
+            if args.source_edit_refresh:
+                manifest = args.source_edit_refresh.expanduser().resolve()
+                locks.add(manifest.with_name(f".{manifest.name}.lock"))
+            if args.render_dir and args.source_edit != "review":
                 locks.add(Path(args.render_dir).expanduser().resolve() / ".ai-local-clipping.lock")
             for lock in sorted(locks):
                 locks_held.enter_context(destination_lock(lock))
@@ -505,6 +532,16 @@ def _run(
     except ValueError as exc:
         raise ClipError(str(exc)) from exc
 
+    if args.source_edit == "review":
+        return review_source_edit(args)
+
+    editing = args.source_edit in {"plan", "only", "on"}
+    session_required = editing or args.source_edit_session is not None or args.clip_source == "edited"
+    session = None
+    edited = None
+    original_intervals: list[list[Interval]] = []
+    publication_starts: list[float] | None = None
+
     feedback = None
     if args.feedback_profile:
         try:
@@ -519,8 +556,12 @@ def _run(
         args.ollama_host, args.ollama_model,
         overrides={field: getattr(args, f"ollama_{field}") for field in PROFILE_FIELDS},
         on_metrics=_print_inference_metrics,
-        telemetry=timer.telemetry,
+        telemetry=timer.telemetry, extra_roles=("source_editor",) if editing else (),
     )
+    if (args.offline or editing) and urlsplit(client.host).hostname not in {"127.0.0.1", "::1", "localhost"}:
+        raise ClipError("La edición y el modo offline requieren un servidor Ollama en loopback.")
+    if args.source_edit_model and editing:
+        client.text_models["source_editor"] = args.source_edit_model
     if args.editorial_model:
         client.text_models["editorial"] = args.editorial_model
     resource_config = timer.telemetry.resources
@@ -533,7 +574,32 @@ def _run(
         if args.resource_report:
             resource_config["snapshots"].append(snapshot_resources(client, phase))
     url: str | None = None
-    if is_url(args.input):
+    if session_required:
+        root = args.source_edit_session.expanduser().resolve() if args.source_edit_session else None
+        started = timer.start("source_edit_source")
+        if (
+            root and root == Path(args.input).expanduser().resolve()
+            and (root / "session.json").is_file() and args.source_edit == "off"
+        ):
+            session = Session.open(root)
+            video = session.original() if args.clip_source != "edited" else Path(session.source["source_path"])
+        else:
+            session, video = Session.acquire(args.input, root, args.source_edit_dir.expanduser().resolve(),
+                                             offline=args.offline)
+        if args.source_edit == "off" and args.clip_source == "edited":
+            edited = session.select(args.source_edit_version)
+            video = edited.video
+            if session.review_status(edited.version) == "REJECTED":
+                warning = f"Se seleccionó explícitamente la versión rechazada {edited.version}."
+                warnings.append(warning)
+                print(warning, file=sys.stderr)
+        source = str(video)
+        url = session.source.get("acquisition_url")
+        print(f"Sesión: {session.root}")
+        timer.mark("source_edit_source", started)
+    elif is_url(args.input):
+        if args.offline:
+            raise ClipError("Modo offline: usa un archivo local o una sesión con fuente adquirida.")
         url = args.input
         print(f"Descargando video: {url}")
         started = timer.start("descarga")
@@ -545,14 +611,33 @@ def _run(
         if not video.is_file():
             raise ClipError(f"No existe el archivo: {video}")
         source = str(video)
-    cache.video_sha = file_hash(video) if cache.root is not None else None
+    cache.video_sha = (
+        edited.manifest["hashes"]["edited.mp4"] if edited else session.source["source_sha256"] if session
+        else file_hash(video) if cache.root is not None else None
+    )
     cache.source = f"url:{video.stem}" if url else "local"
-    source_url = normalize_source_url(args.source_url or url)
+    source_url = normalize_source_url(args.source_url or (url if session is None else None))
+    if args.source_url and not normalize_source_url(args.source_url):
+        raise ClipError("--source-url debe ser una URL HTTP(S) válida.")
+    publication_domain = args.source_url_domain if args.source_url else None
+    if session and args.source_url is None:
+        source_url = session.publication(edited.version if edited else "original") if not editing else None
+    if edited and publication_domain is None:
+        publication_domain = "edited"
+    if not edited and not editing and publication_domain == "edited":
+        raise ClipError("La URL de una versión depurada requiere una fuente efectiva depurada.")
+
     if source_url:
         print(f"Video original: {source_url}")
 
     started = timer.start("duracion")
     duration = probe_duration(video)
+    if not math.isfinite(duration) or duration <= 0:
+        raise ClipError("La fuente tiene una duración inválida.")
+    streams = probe_streams(video) if editing else []
+    if editing and not any(item["codec_type"] == "video" for item in streams):
+        raise ClipError("La edición de fuente requiere una pista de video.")
+    source_has_audio = not editing or any(item["codec_type"] == "audio" for item in streams)
     timer.mark("duracion", started)
     print(f"Video: {video.name} ({duration:.1f} s)")
 
@@ -564,7 +649,7 @@ def _run(
 
     started = timer.start("perfil")
     enhance_mode = resolve_enhance_mode(args.enhance_video, video, height=source_height or None)
-    noise_floor = detect_noise_floor(video)
+    noise_floor = detect_noise_floor(video) if source_has_audio else -60.0
     audio_mode = resolve_audio_mode(args.audio_mode, noise_floor)
     if native_vertical:
         audio_mode = "studio"
@@ -591,93 +676,217 @@ def _run(
         print(f"VA-API: {encoder_device}")
 
     audio: Path | None = None
+    skip_cleaning = args.no_clean_audio or args.offline
     audio_inputs = {
-        "video": cache.video_sha, "mode": audio_mode, "clean": not args.no_clean_audio,
+        "video": cache.video_sha, "mode": audio_mode, "clean": not skip_cleaning,
         "isolate": args.isolate_vocals, "duration": duration, "algorithm": 1,
         "ffmpeg": binary_identity("ffmpeg") if cache.root is not None else None,
         "cleaners": [binary_identity(name) for name in ("deepFilter", "deep-filter", "demucs")]
-        if cache.root is not None and audio_mode != "studio" and not args.no_clean_audio else None,
+        if cache.root is not None and audio_mode != "studio" and not skip_cleaning else None,
         "packages": _package_versions("demucs", "deepfilternet")
-        if cache.root is not None and audio_mode != "studio" and not args.no_clean_audio else None,
+        if cache.root is not None and audio_mode != "studio" and not skip_cleaning else None,
     }
 
     def prepared_audio() -> Path:
         nonlocal audio
         if audio is None:
             started = timer.start("audio_prep")
-            audio = extract_audio(video, workdir) if args.no_clean_audio else preparar_audio_limpio(
+            audio = extract_audio(video, workdir) if skip_cleaning else preparar_audio_limpio(
                 video, workdir / "audio_limpio.wav", isolate_vocals=args.isolate_vocals, audio_mode=audio_mode,
                 workdir=workdir, warnings=warnings, duration=duration,
             )
             timer.mark("audio_prep", started)
         return audio
 
-    if args.transcript:
-        transcript_path = Path(args.transcript).expanduser().resolve()
-        if not transcript_path.is_file():
-            raise ClipError(f"No existe la transcripción: {transcript_path}")
-        data = transcript_path.read_bytes()
-        raw_inputs = {"video": cache.video_sha, "imported_transcript": sha256(data).hexdigest()}
-        print(f"Reutilizando transcripción: {transcript_path}")
-    else:
-        raw_inputs = {
-            "audio": audio_inputs, "backend": args.whisper_backend, "model": args.whisper_model,
-            "language": args.whisper_language, "device": args.whisper_device, "prompt": args.whisper_prompt,
-            "implementation": _package_versions("openai-whisper", "faster-whisper", "ctranslate2", "torch")
-            if cache.root is not None else None,
-        }
-    raw = cache.get("transcript", raw_inputs)
-    transcript = None
-    if raw is not None:
+    if session:
+        check_source_edit_destinations(args, session, video)
+    session_analysis = session.root / "analysis" / "enrichment.json" if session else None
+    previous_analysis = None
+    if not edited and session_analysis and session_analysis.is_file() and "enrichment" not in cache.forced:
         try:
-            transcript = validated_transcript(raw, duration)
-            print("Checkpoint de transcripción reutilizado")
+            payload = read_json(session_analysis)
+            if (isinstance(payload, dict) and isinstance(payload.get("payload"), dict)
+                    and payload.get("digest") == fingerprint(payload["payload"])):
+                previous_analysis = payload
+            else:
+                warnings.append("Se ignoró un análisis local incompatible.")
         except ClipError:
-            warnings.append("Se ignoró una transcripción incompatible de la caché.")
-    if transcript is None:
+            warnings.append("Se ignoró un análisis local que no pudo leerse.")
+    session_analysis_inputs = None
+    session_whisper_identity = fingerprint({
+        "audio": audio_inputs, "model": args.whisper_model, "backend": args.whisper_backend,
+        "language": args.whisper_language, "device": args.whisper_device, "prompt": args.whisper_prompt,
+    })
+    raw_transcript = None
+    if edited:
+        enrichment = _source_enrichment(read_json(edited.enrichment_path), duration)
+        print("Enriquecimiento y transcripción depurada reutilizados.")
+    elif not source_has_audio:
+        enrichment = AudioEnrichment(Transcript([], duration=duration), {}, {})
+    elif previous_analysis and args.source_edit == "off" and not args.transcript:
+        enrichment = _source_enrichment(previous_analysis["payload"], duration)
+        print("Enriquecimiento y transcripción originales reutilizados.")
+    else:
         if args.transcript:
-            try:
-                imported = json.loads(data)
-            except (UnicodeError, ValueError) as exc:
-                raise ClipError(f"JSON de transcripción inválido en {transcript_path}: {exc}") from exc
-            transcript = validated_transcript(imported, duration, legacy_import=True)
+            transcript_path = Path(args.transcript).expanduser().resolve()
+            if not transcript_path.is_file():
+                raise ClipError(f"No existe la transcripción: {transcript_path}")
+            data = transcript_path.read_bytes()
+            raw_inputs = {"video": cache.video_sha, "imported_transcript": sha256(data).hexdigest()}
+            print(f"Reutilizando transcripción: {transcript_path}")
         else:
-            wav = prepared_audio()
-            print("Transcribiendo con Whisper...")
-            started = timer.start("whisper")
-            language = None if args.whisper_language.lower() == "auto" else args.whisper_language
-            transcript = transcribe_audio(
-                wav, workdir, model_name=args.whisper_model, language=language, device=args.whisper_device,
-                backend=args.whisper_backend, whisper_prompt=args.whisper_prompt,
-            )
-            timer.mark("whisper", started)
-            transcript.duration = duration
-            transcript = validated_transcript(asdict(transcript), duration)
-        cache.put("transcript", raw_inputs, asdict(transcript))
+            raw_inputs = {
+                "audio": audio_inputs, "backend": args.whisper_backend, "model": args.whisper_model,
+                "language": args.whisper_language, "device": args.whisper_device, "prompt": args.whisper_prompt,
+                "implementation": _package_versions("openai-whisper", "faster-whisper", "ctranslate2", "torch")
+                if cache.root is not None else None,
+            }
+        session_analysis_inputs = fingerprint({"raw": raw_inputs, "audio": audio_inputs})
+        matching_analysis = previous_analysis and (
+            previous_analysis["inputs"] == session_analysis_inputs
+            or (not args.transcript and previous_analysis.get("whisper") == session_whisper_identity)
+        )
+        raw = cache.get("transcript", raw_inputs) if not matching_analysis else previous_analysis["payload"]["transcript"]
+        transcript = None
+        if raw is not None:
+            try:
+                transcript = Transcript([], raw.get("language"), duration) if editing and raw.get("segments") == [] else (
+                    validated_transcript(raw, duration)
+                )
+                print("Checkpoint de transcripción reutilizado")
+            except ClipError:
+                warnings.append("Se ignoró una transcripción incompatible de la caché.")
+        if transcript is None:
+            if args.transcript:
+                try:
+                    imported = json.loads(data)
+                except (UnicodeError, ValueError) as exc:
+                    raise ClipError(f"JSON de transcripción inválido en {transcript_path}: {exc}") from exc
+                transcript = validated_transcript(imported, duration, legacy_import=True)
+            else:
+                wav = prepared_audio()
+                print("Transcribiendo con Whisper...")
+                started = timer.start("whisper")
+                language = None if args.whisper_language.lower() == "auto" else args.whisper_language
+                local_model = Path(args.whisper_model).expanduser()
+                backend = args.whisper_backend
+                if args.offline and backend == "auto":
+                    backend = "faster" if local_model.is_dir() else "openai"
+                if args.offline and backend == "faster" and not (local_model / "tokenizer.json").is_file():
+                    raise ClipError("El modelo faster-whisper local debe incluir tokenizer.json.")
+                if args.offline and not local_model.exists():
+                    raise ClipError("Para transcribir offline indica un modelo Whisper local mediante --whisper-model, "
+                                    "o reutiliza una transcripción.")
+                try:
+                    transcript = transcribe_audio(
+                        wav, workdir, model_name=str(local_model.resolve()) if args.offline else args.whisper_model,
+                        language=language, device=args.whisper_device,
+                        backend=backend, whisper_prompt=args.whisper_prompt,
+                    )
+                except NoSpeechError:
+                    if not editing:
+                        raise
+                    transcript = Transcript([], language, duration)
+                timer.mark("whisper", started)
+                transcript.duration = duration
+                if transcript.segments:
+                    transcript = validated_transcript(asdict(transcript), duration)
+            cache.put("transcript", raw_inputs, asdict(transcript))
 
-    enrich_inputs = {"audio": audio_inputs, "transcript": asdict(transcript), "algorithm": 1}
-    saved = cache.get("enrichment", enrich_inputs)
-    enrichment = None
-    if saved is not None:
+        raw_transcript = transcript
+        enrich_inputs = {"audio": audio_inputs, "transcript": asdict(transcript), "algorithm": 1}
+        saved = (previous_analysis["payload"] if matching_analysis else cache.get("enrichment", enrich_inputs))
+        enrichment = None
+        if saved is not None:
+            try:
+                enrichment = _source_enrichment(saved, duration) if editing else restore_enrichment(saved, duration)
+                print("Checkpoint de enriquecimiento acústico reutilizado")
+            except (ClipError, ValueError, KeyError, TypeError, AttributeError):
+                warnings.append("Se ignoró un checkpoint de enriquecimiento incompleto.")
+        if enrichment is None:
+            wav = prepared_audio()
+            started = timer.start("audio_enrich")
+            enrichment = enrich_transcript_with_audio(transcript, wav)
+            enrichment.transcript.duration = duration
+            cache.put("enrichment", enrich_inputs, asdict(enrichment))
+            timer.mark("audio_enrich", started)
+            print("Enriquecimiento acústico aplicado")
+    if editing:
+        assert session is not None and session_analysis is not None
+        with destination_lock(session.root / ".session.lock"):
+            payload = asdict(enrichment)
+            atomic_json(session.root / "analysis" / "transcript.json", (raw_transcript or enrichment.transcript).to_dict())
+            atomic_json(session.root / "analysis" / "media.json", {
+                "duration": duration, "source_sha256": session.source["source_sha256"],
+                "streams": [{key: item[key] for key in ("codec_type", "codec_name", "width", "height",
+                                                        "sample_rate", "channels", "avg_frame_rate") if key in item}
+                            for item in streams],
+            })
+            atomic_json(session_analysis, {"inputs": session_analysis_inputs, "payload": payload,
+                                           "whisper": session_whisper_identity,
+                                           "digest": fingerprint(payload)})
+        settings = {
+            "profile": args.source_edit_profile, "budget": args.source_edit_budget,
+            "silence_threshold": args.source_edit_silence_threshold, "silence_retain": args.source_edit_silence_retain,
+            "fillers": args.source_edit_fillers == "on", "repetitions": args.source_edit_repetitions == "on",
+            "visual": args.source_edit_visual,
+        }
+        sample("before_source_edit")
+        started = timer.start("source_edit")
         try:
-            enrichment = restore_enrichment(saved, duration)
-            print("Checkpoint de enriquecimiento acústico reutilizado")
-        except (ClipError, ValueError, KeyError, TypeError, AttributeError):
-            warnings.append("Se ignoró un checkpoint de enriquecimiento incompleto.")
-    if enrichment is None:
-        wav = prepared_audio()
-        started = timer.start("audio_enrich")
-        enrichment = enrich_transcript_with_audio(transcript, wav)
-        enrichment.transcript.duration = duration
-        cache.put("enrichment", enrich_inputs, asdict(enrichment))
-        timer.mark("audio_enrich", started)
-        print("Enriquecimiento acústico aplicado")
+            edited = session.analyze_and_render(
+                video=video, duration=duration, enrichment=enrichment, settings=settings, client=client,
+                cache=cache, warnings=warnings, plan_in=args.source_edit_plan_in, plan_out=args.source_edit_plan_out,
+                render=args.source_edit != "plan", encoder=encoder, device=encoder_device, streams=streams,
+            )
+        except (ClipError, OSError) as exc:
+            if args.source_edit != "on" or args.source_edit_fallback != "original":
+                raise
+            warning = "RESULTADO_DEGRADADO: la edición falló. Se continúa con la fuente original autorizada."
+            warnings.append(warning)
+            print(f"{warning} Motivo: {exc}", file=sys.stderr)
+            timer.telemetry.event("fallback", "source_edit", reason="original")
+        timer.mark("source_edit", started)
+        sample("after_source_edit")
+        if edited:
+            print(f"Video depurado: {edited.video}")
+            print(f"Revisión: {edited.video.with_name('edit_report.html')}")
+        if args.source_edit in {"plan", "only"}:
+            timer.telemetry.resources["source_edit"] = {
+                "mode": args.source_edit, "version": edited.version if edited else None,
+                "validation": "validated" if edited else None,
+            }
+            return 0
+        if edited and args.clip_source != "original":
+            video = edited.video
+            source = str(video)
+            duration = probe_duration(video)
+            enrichment = _source_enrichment(read_json(edited.enrichment_path), duration)
+            cache.video_sha = edited.manifest["hashes"]["edited.mp4"]
+            audio_inputs = {**audio_inputs, "video": cache.video_sha, "duration": duration}
+            audio = None
+            publication_domain = publication_domain or "edited"
+        else:
+            edited = None
+            if publication_domain == "edited":
+                source_url = None
+        if not args.source_url:
+            source_url = session.publication(edited.version if edited else "original")
+
     transcript = enrichment.transcript
     if args.transcript_out:
         transcript_out = Path(args.transcript_out).expanduser().resolve()
         atomic_json(transcript_out, transcript.to_dict())
         print(f"Transcripción guardada: {transcript_out}")
 
+    if not transcript.segments:
+        raise ClipError("La fuente efectiva no contiene voz transcrita para seleccionar clips.")
+    if session:
+        check_source_edit_destinations(args, session, video)
+        timer.telemetry.resources["source_edit"] = {
+            "session_id": session.source["session_id"], "effective_source": edited.version if edited else "original",
+            "edit_plan": edited.manifest["edit_plan_sha256"] if edited else None,
+        }
     effective_style = args.style
     if args.style == "auto" and detect_gaming_style(transcript, native_vertical):
         effective_style = "gaming"
@@ -770,6 +979,16 @@ def _run(
         print(warning, file=sys.stderr)
     for rank, clip in enumerate(candidates, 1):
         clip.rank = rank
+    if session:
+        effective_intervals = [Interval(clip.start, clip.end) for clip in candidates]
+        original_intervals = [
+            edited.timeline.map_interval(interval, to_original=True) if edited else [interval]
+            for interval in effective_intervals
+        ]
+        if source_url and publication_domain == "original":
+            publication_starts = [intervals[0].start if intervals else clip.start
+                                  for intervals, clip in zip(original_intervals, candidates)]
+
 
     render_dir = Path(args.render_dir).expanduser().resolve() if args.render_dir else None
     render_transcripts = [transcript for _ in candidates]
@@ -807,6 +1026,13 @@ def _run(
     render_details: list[dict[str, float]] = []
     sample("after_text_specialists")
     if render_dir:
+        inputs = {video.resolve()}
+        if session:
+            inputs.add(Path(session.source["source_path"]).resolve())
+        for index in range(1, len(candidates) + 1):
+            for extension in (*MEDIA_EXTENSIONS, *EXPORT_EXTENSIONS):
+                if (render_dir / f"clip_{index:02d}.{extension}").resolve() in inputs:
+                    raise ClipError("El destino de render coincide con una fuente audiovisual.")
         render_dir.mkdir(parents=True, exist_ok=True)
         started = timer.start("render_total")
         shared = {
@@ -888,14 +1114,18 @@ def _run(
                         raise
         rendered_now = {job[0] for job in jobs}
         for index, clip in enumerate(candidates, 1):
-            export_key = {"version": 1, "destination": str(render_dir), "index": index,
-                          "clip": asdict(clip), "source_url": source_url}
+            publication_clip = replace(clip, start=publication_starts[index - 1]) if publication_starts else clip
+            provenance = clip_provenance(session, edited, clip, original_intervals[index - 1]) if session else {}
+            export_key = {"version": 2, "destination": str(render_dir), "index": index,
+                          "clip": asdict(publication_clip), "source_url": source_url, "provenance": provenance}
             saved = cache.get("export", export_key) if index not in rendered_now else None
             if index in rendered_now or saved is None or not valid_files(render_dir, index, saved, EXPORT_EXTENSIONS):
                 txt, meta = (render_dir / f"clip_{index:02d}.{ext}" for ext in EXPORT_EXTENSIONS)
-                if index not in rendered_now:
-                    atomic_write(txt, clip_post_text(clip, source_url).encode("utf-8"))
-                    atomic_json(meta, clip_metadata(clip, index, source_url))
+                atomic_write(txt, clip_post_text(publication_clip, source_url).encode("utf-8"))
+                info = clip_metadata(publication_clip, index, source_url)
+                if provenance:
+                    info.update({"inicio": clip.start, "fin": clip.end, "trazabilidad": provenance})
+                atomic_json(meta, info)
                 if cache.root is not None:
                     cache.put("export", export_key, {"txt": file_hash(txt), "json": file_hash(meta)})
                 timer.telemetry.event("export", "export", unit=("clip", str(index)))
@@ -911,8 +1141,8 @@ def _run(
     warnings.extend(client.warnings)
     output = build_output(
         source=source,
-        source_path=video if not url else None,
-        url=url,
+        source_path=video if session or not url else None,
+        url=None if session else url,
         duration=duration,
         transcript=transcript,
         summary=summary,
@@ -927,6 +1157,7 @@ def _run(
         framing_modes=framing_modes,
         style=effective_style,
         source_url=source_url,
+        publication_starts=publication_starts,
         timings=timer.times,
         render_details=render_details,
     )
@@ -954,16 +1185,24 @@ def _run(
             "feedback": feedback[1] if feedback else None,
         },
     }
-    for row, clip in zip(output["clips"], candidates):
+    if session:
+        output["fuente"]["adquisicion_url"] = session.source.get("acquisition_url")
+        output["trazabilidad"]["source_edit"] = timer.telemetry.resources["source_edit"]
+        output["trazabilidad"]["original_source_hash"] = session.source["source_sha256"]
+        output["fuente"]["dominio_publicacion"] = (publication_domain or "original") if source_url else None
+    for index, (row, clip) in enumerate(zip(output["clips"], candidates)):
         applied_editorial_model = editorial_model if clip.razonamiento_editorial else None
         render_path = Path(row["archivo"]) if row["archivo"] else None
         row["trazabilidad"] = {
+            **(clip_provenance(session, edited, clip, original_intervals[index]) if session else {}),
             "render_hash": file_hash(render_path) if render_path else None,
             "features": {
                 "topic": clip.tags[0] if clip.tags else None,
                 "model": applied_editorial_model,
                 "model_digest": client.known_model_digest(applied_editorial_model),
                 "prompt_hash": prompt_hash,
+                **({"source_kind": "edited" if edited else "original",
+                    "source_edit_profile": edited.manifest["profile"] if edited else None} if session else {}),
             },
         }
     output_path = Path(args.output).expanduser().resolve()
@@ -975,3 +1214,10 @@ def _run(
     for index, clip in enumerate(candidates, start=1):
         print(f"  {index:02d}. {clip.start:.1f}-{clip.end:.1f}s  {clip.title}")
     return 0
+
+
+
+def _source_enrichment(payload: dict, duration: float) -> AudioEnrichment:
+    if payload.get("transcript", {}).get("segments") == []:
+        return AudioEnrichment(Transcript([], duration=duration), {}, {})
+    return restore_enrichment(payload, duration)
