@@ -1,0 +1,33 @@
+# Validación de B10
+
+El baseline es `7a3145ad95f18b57264c305d6422fed471167651`. La primera ejecución del baseline falló al importar OpenCV. Con OpenCV en un entorno virtual y usando Python 3.12 y FFmpeg 7.1.6, el mismo commit pasó 173 pruebas unitarias y 2 de integración.
+
+```bash
+python -m unittest discover -s tests -v
+python -m unittest discover -s tests/integration -v
+```
+
+La entrega pasó **181 pruebas unitarias y 9 de integración**. Las pruebas de B10 usan videos generados con FFmpeg, transcripciones controladas y un cliente simulado o sin Ollama. El conjunto cubre cortes con protección de voz y visual, intervalos remapeados, edición local supervisada, archivos sin audio, selección de fuentes, recuperación y actualización de copy. Las pruebas con publicaciones reales y modelos instalados son manuales.
+
+## Benchmark reproducible
+
+Desde el checkout, con una grabación que tengas permiso de procesar y un JSON existente de transcripción:
+
+```bash
+python -m benchmarks.source_edit ./grabacion.mp4 \
+  --transcript ./transcripcion.json --out ./resultado-benchmark --clip
+```
+
+El benchmark ejecuta cada perfil con una carpeta nueva y una segunda corrida con `--resume`. El argumento `--model` se puede repetir con nombres Ollama locales. `--budget` permite comparar el costo de inferencia. En modo predeterminado se usa presupuesto cero. Con `--labels` puedes pasar una lista JSON de intervalos esperados con `start` y `end` para contar cortes omitidos y falsos positivos mediante cruce uno a uno con IoU de al menos 0,5. Sin etiquetas no se estima precisión. La naturalidad y la conservación semántica se evalúan viendo las uniones y usando la rúbrica humana.
+
+En una prueba de 112 s con dos bloques de transcripción y una espera estática, los tres perfiles conservaron aproximadamente 21 s y eliminaron una espera de 91 s. La primera corrida tomó 2,00–2,41 s y la corrida de reutilización 0,64–0,66 s en este entorno. Esta comparación mide un caso sintético en CPU con inferencia desactivada. No estima el rendimiento en videos largos ni la calidad de los modelos.
+
+## Qué verificar en una grabación real
+
+- Comprueba que se vea el resultado de cada demo, aunque aparezca en un momento sin narración.
+- Reproduce los empalmes antes y después de cada unión. Escucha cualquier sílaba perdida, corte de respiración o salto de volumen.
+- Abre los SRT en la fuente depurada y comprueba dos muestras a cada lado de un corte largo.
+- Si el navegador no reproduce el original MKV, ábrelo en tu reproductor local en el instante del informe HTML. El MP4 depurado puede revisarse en el mismo informe.
+- Para pruebas remotas, usa un video autorizado en YouTube y uno en TikTok. Verifica primero la adquisición con conexión y luego repite la producción de clips sin conexión a partir de la sesión local.
+
+La validación automática comprueba estructura audiovisual, duración y extremos de audio y video. La calidad semántica no queda certificada por la validación. Las esperas con movimiento se preservan. Se requiere inspección humana para un corte arriesgado, una respuesta incompleta o una frase abandonada que no tenga un reinicio exacto confirmado. El render de versiones recodifica video en tramos con cortes y usa espacio temporal. En esta entrega no hubo medición sobre GPU, directos de varias horas ni pruebas reales de acceso a las plataformas.
