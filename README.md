@@ -257,6 +257,42 @@ clips ./sesiones/demo --source-edit-session ./sesiones/demo --clip-source edited
 
 Consulta la [guía B10](docs/b10/README.md) para revisar el resultado, volver al original, editar un plan, trabajar sin Internet y activar la edición automática.
 
+## B11–B15 · Clips y seguimiento de series en TikTok
+
+Para una grabación de programación, ejecuta desde la raíz:
+
+```bash
+mkdir -p clips/python
+clips grabacion.mp4 --style educar --tiktok --clips 4 \
+  --min-duration 25 --max-duration 45 --series "Python local" --episode 1 \
+  --hook-variant pregunta --code-layout --cover \
+  --render-dir clips/python -o clips/python/clips.json
+```
+
+- **Selección.** `--tiktok` solicita hasta el doble de candidatos y puede aumentar el tiempo de procesamiento.
+  Tras la validación visual, combina en partes iguales la puntuación original y siete señales editoriales
+  en español. Conserva los mejores en orden cronológico. Consulta `crecimiento.desglose`, `prioridad`,
+  `apertura_transcrita`, `cierre_transcrito` y `revisar` en cada clip. Las marcas de tres segundos son
+  aproximadas si la transcripción solo tiene tiempos por segmento. La puntuación no predice seguidores.
+- **Narrativa.** Elige `--hook-variant original` (predeterminado), `pregunta` o `extracto`.
+  Las dos alternativas activan el modo TikTok y cambian el título visual sin modificar la voz.
+  El banner muestra hasta cinco palabras. Revisa la pregunta y los nombres técnicos antes de publicar.
+- **Serie.** `--series` también activa el modo TikTok. Numera desde `--episode` y agrega una invitación a
+  seguir la serie en la descripción. Para continuar en otro lote indica el siguiente número disponible.
+- **Imagen.** `--code-layout` usa encuadre `fit` cuando está en automático, desactiva el zoom automático
+  de diagramas, el microzoom y los sonidos. Personaliza el acento de los subtítulos con `--accent FE2090`.
+  También puedes usar `--no-hook`, `--no-microzoom` y `--no-sfx` por separado con `--viral-fx on`.
+  `--cover` requiere renderizado y genera una portada JPG a los 0,5 s y un JPG de revisión
+  (`clip_01.preview.jpg`). El marco amarillo orienta la revisión en móvil y queda fuera del MP4.
+- **Medición.** Importa `clips/python/clips.json` con `clips-social import --clips` y vincula cada
+  publicación según la [guía B09](docs/b09/README.md). En el [CSV manual](docs/b09/metrics.example.csv)
+  completa `attributed_followers` solo si la fuente atribuye seguidores al video. La API integrada no
+  devuelve ese dato. El informe calcula `followers_per_1000_views` para cada observación con vistas
+  positivas y atribución conocida. El panel muestra mediana y cobertura por cohorte. Agrupa por serie,
+  gancho o CTA y compara la misma ventana y procedencia.
+
+Consulta el [plan de grabación y experimento de cuatro semanas](docs/plan-tiktok.md).
+
 ## Pruebas
 
 ```bash

@@ -198,7 +198,7 @@ def dashboard(db, query, csrf, message=None):
     windows = [(x, x) for x in ("1h", "6h", "12h", "24h", "48h", "72h", "7d", "14d", "30d")]
     labels = dict(zip(DIMENSIONS, ("Tema","Duración","Estilo","Gancho","CTA","Modelo","Digest","Prompt","Versión",
                                    "Rostro","Diagrama","Subtítulos","Composición","Día","Hora","Hashtag",
-                                   "Fuente efectiva","Perfil de edición")))
+                                   "Fuente efectiva","Perfil de edición","Serie")))
     filters = f"""
     <form class="filters" method="get">
       <label>Cuenta<select name="account">{_options(choices, account_id, blank="Todas")}</select></label>
@@ -220,7 +220,8 @@ def dashboard(db, query, csrf, message=None):
         post_rows.append([
             f'<a href="{escape(url,quote=True)}">{fmt(post["title"] or post["external_id"])}</a>',
             fmt(post["platform"]), local(post["published_at"]), fmt(post["duration"]), fmt(sample.get("views")),
-            fmt(sample.get("engagement_rate"), percent=True), fmt(sample.get("age_hours")),
+            fmt(sample.get("engagement_rate"), percent=True), fmt(sample.get("followers_per_1000_views")),
+            fmt(sample.get("age_hours")),
             fmt(post["features"].get("topic")), fmt(post["features"].get("model")),
             fmt(post["features"].get("hook_type")), fmt(post["features"].get("cta_type")),
             fmt(post["pipeline_version"]),
@@ -244,10 +245,13 @@ def dashboard(db, query, csrf, message=None):
                         [[local(row["observed_at"]), fmt(row["origin"]), fmt(row["followers"]),
                           fmt(row["follower_change_7d"]), fmt(row["follower_change_30d"])] for row in growth])
     cohorts = table(("Plataforma", "Procedencia", "Promoción", "Grupo", "n", "Mediana de edad (h)",
-                     "Mediana de vistas", "Mediana de engagement", "Vistas faltantes"),
+                     "Mediana de vistas", "Mediana de engagement", "Mediana de seguidores / mil vistas",
+                     "Con conversión / total", "Vistas faltantes"),
                     [[fmt(c["platform"]), fmt(c["origin"]), fmt(c["promoted"]), fmt(c["group"]), fmt(c["n"]),
                       fmt(c["age_hours"]["median"]), fmt(c["statistics"]["views"]["median"]),
                       fmt(c["statistics"]["engagement_rate"]["median"], percent=True),
+                      fmt(c["statistics"]["followers_per_1000_views"]["median"]),
+                      f'{c["statistics"]["followers_per_1000_views"]["n"]}/{c["n"]}',
                       fmt(c["statistics"]["views"]["missing"])] for c in statistics["cohorts"]])
     account_table = table(("Cuenta", "Plataforma", "Proveedor", "Scopes", "Último éxito", "Estado", "Próxima ventana"),
                           [[fmt(a["name"] or a["id"][-8:]), fmt(a["platform"]), fmt(a["provider"]),
@@ -307,7 +311,7 @@ def dashboard(db, query, csrf, message=None):
 <div class="stat"><strong>{len(statistics["cohorts"])}</strong>Cohortes comparables</div>
 <div class="stat"><strong>{fmt(latest_followers)}</strong>Seguidores de la cuenta seleccionada</div></div>
 <section class="panel" id="publicaciones"><h2>Rendimiento por publicación</h2><p class="muted">Última observación disponible. — indica dato desconocido.</p>
-{table(("Publicación","Plataforma","Publicada","Duración (s)","Vistas","Engagement","Edad (h)","Tema","Modelo","Gancho","CTA","Versión"),post_rows)}</section>
+{table(("Publicación","Plataforma","Publicada","Duración (s)","Vistas","Engagement","Seguidores / mil vistas","Edad (h)","Tema","Modelo","Gancho","CTA","Versión"),post_rows)}</section>
 <section class="panel" id="historial"><h2>Evolución histórica</h2>{detail or '<p>Selecciona una publicación o cuenta para ver su serie.</p>'}</section>
 <section class="panel" id="cohortes"><h2>Comparación editorial</h2><p>Ventana {hours} h ± {statistics["tolerance_hours"]:.2f} h.
 Comparación descriptiva por procedencia y promoción.</p>{cohorts}</section>
