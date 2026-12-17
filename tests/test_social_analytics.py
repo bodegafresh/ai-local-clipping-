@@ -176,6 +176,15 @@ class SocialDatabaseTests(unittest.TestCase):
             self.assertAlmostEqual(history[-1]["incremental_views_per_hour"], 90 / 26)
             self.assertIsNone(derive({"views": 3, "likes": 0, "comments": 0}, 10)["engagement_rate"])
 
+    def test_followers_per_thousand_respects_origin(self):
+        with self.repo.connect() as db:
+            self.observe(db, 24, 1500, extra={"attributed_followers": 3})
+            self.observe(db, 24, 1500, origin="official_export")
+            rates = {c["origin"]: c["statistics"]["followers_per_1000_views"]
+                     for c in report(db, 24, dimension="series")["cohorts"]}
+            self.assertEqual(rates["manual"]["median"], 2)
+            self.assertEqual(rates["official_export"]["missing"], 1)
+
     def test_growth_and_statistics_small_sample_policy(self):
         with self.repo.connect() as db:
             for hours, followers in ((0, 100), (168, 112)):

@@ -21,6 +21,7 @@ from .audio_enrich import AudioEnrichment, enrich_transcript_with_audio
 from .checkpoints import (
     DEPENDENCIES, Checkpoints, atomic_json, atomic_write, default_cache_dir, destination_lock, file_hash, fingerprint,
 )
+from . import growth
 from .editorial import EDITORIAL_SYSTEM, apply_editorial
 from .framing import find_speaker_crop
 from .inference import PROFILE_FIELDS, InferenceError, InferenceMetrics, RequestBudget
@@ -34,6 +35,7 @@ from .media import (
     probe_video_dimensions,
     probe_video_fps,
     render_clip,
+    export_cover,
     resolve_audio_mode,
     resolve_encoder,
     resolve_enhance_mode,
@@ -129,6 +131,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="URL original del video para enlazar cada clip con minuto exacto (YouTube/Youtu.be)",
     )
     add_source_edit_options(parser)
+    social = parser.add_argument_group("Edición para TikTok")
+    social.add_argument("--tiktok", action="store_true", help="Prioriza aperturas y cierres, exporta sugerencias")
+    social.add_argument("--code-layout", action="store_true",
+                        help="Perfil para código sin microzoom ni sonidos, con encuadre fit por defecto")
+    social.add_argument("--series", help="Nombre de serie para el texto de publicación. Activa --tiktok")
+    social.add_argument("--episode", type=int, default=1, help="Número del primer episodio")
+    social.add_argument("--hook-variant", choices=("original", "pregunta", "extracto"), default="original",
+                        help="Apertura visual. Una variante alternativa activa --tiktok")
+    social.add_argument("--no-hook", action="store_true", help="Oculta el título en los subtítulos ASS")
+    social.add_argument("--no-microzoom", action="store_true", help="Desactiva el microzoom de énfasis")
+    social.add_argument("--no-sfx", action="store_true", help="Desactiva los efectos de sonido")
+    social.add_argument("--cover", action="store_true", help="Extrae una portada JPG del primer segundo")
+    social.add_argument("--accent", help="Color de énfasis hexadecimal RGB, por ejemplo 50C8FF")
     parser.add_argument("-o", "--output", default="clips.json", help="Archivo JSON de salida")
     parser.add_argument("--clips", type=int, default=5, help="Número máximo de clips")
     parser.add_argument("--feedback-profile", type=Path, help="Perfil editorial activo aprobado en clips-social")
@@ -356,8 +371,9 @@ def _render_one_clip(
         clip.start,
         clip.end,
         ass_path,
-        hook=clip.hook_visual_pantalla,
-        title=clip.titulo_corto or clip.title,
+        hook=None if args.no_hook else clip.hook_visual_pantalla,
+        title="" if args.no_hook else clip.titulo_corto or clip.title,
+        accent=args.accent,
         viral_fx=viral_fx,
         presentation_layout=presentation_layout,
     )
@@ -378,7 +394,7 @@ def _render_one_clip(
         audio_seek=audio_seek if audio_source is not None else None,
         isolate_vocals=None if args.no_isolate_vocals else (args.isolate_vocals or None),
         enhance=enhance_mode,
-        viral_fx=viral_fx,
+        viral_fx=viral_fx, microzoom=not args.no_microzoom, sounds=not args.no_sfx,
         emphasis=emphasis,
         pauses=pauses,
         style=style,
@@ -404,12 +420,32 @@ def _render_one_clip(
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.code_layout:
+        args.no_microzoom = args.no_sfx = True
+        args.accent = args.accent or "50C8FF"
+        if args.framing == "auto":
+            args.framing = "fit"
+        if args.diagram_zoom == "auto":
+            args.diagram_zoom = "off"
+    if args.series is not None:
+        args.series = " ".join(args.series.split())
+        if not args.series:
+            parser.error("--series requiere un nombre")
+    if args.episode < 1 or (args.episode != 1 and not args.series):
+        parser.error("--episode debe ser positivo y requiere --series")
+    args.tiktok = args.tiktok or bool(args.series) or args.hook_variant != "original"
+    if args.accent is not None:
+        import re
+        if not re.fullmatch("[a-fA-F0-9]{6}", args.accent):
+            parser.error("--accent requiere seis dígitos hexadecimales RGB")
     if args.min_clip_words is not None and args.min_clip_words < 1:
         parser.error("--min-clip-words debe ser positivo")
     validate_source_edit_options(parser, args)
     if args.source_edit == "on" and not args.render_dir:
         destination = Path(args.output).expanduser().resolve()
         args.render_dir = str(destination.with_name(f"{destination.stem}.media"))
+    if args.cover and not args.render_dir:
+        parser.error("--cover requiere --render-dir")
     if args.no_cache and (args.force_stage or args.cache_dir):
         parser.error("--no-cache es incompatible con --force-stage y --cache-dir")
     workdir = Path(tempfile.mkdtemp(prefix="ai-local-clipping-"))
@@ -939,8 +975,9 @@ def _run(
     sample("before_selector")
     print(f"Analizando con Ollama ({client.model}), presupuesto de selección: {policy.seconds:g}s")
     started = timer.start("ollama_texto")
+    pool_settings = replace(settings, clip_count=settings.clip_count * 2) if args.tiktok else settings
     selection = select_clips(
-        client, transcript, settings, chunk_chars=args.chunk_chars,
+        client, transcript, pool_settings, chunk_chars=args.chunk_chars,
         overlap_seconds=args.chunk_overlap_seconds, style=effective_style,
         min_words=args.min_clip_words, policy=policy, cache=cache, feedback=feedback,
     )
@@ -977,7 +1014,7 @@ def _run(
         candidates,
         transcript,
         effective_style,
-        settings,
+        pool_settings,
         workdir / "vision",
         peaks=enrichment.peaks,
         warnings=warnings,
@@ -999,15 +1036,19 @@ def _run(
 
     editorial_style = summary.get("estilo_aplicado", effective_style) if effective_style == "auto" else effective_style
     candidates = reconcile_visual(
-        candidates, selection, transcript, settings, style=editorial_style, min_words=args.min_clip_words,
+        candidates, selection, transcript, pool_settings, style=editorial_style, min_words=args.min_clip_words,
         telemetry=timer.telemetry,
     )
+    if args.tiktok:
+        candidates = growth.prioritize(candidates, transcript, settings.clip_count)
     started = timer.start("editorial")
     candidates = apply_editorial(
         client, candidates, transcript, editorial_style, cache=cache,
         budget=RequestBudget(monotonic() + args.editorial_budget), enabled=not args.no_editorial, warnings=warnings,
         feedback=feedback,
     )
+    if args.tiktok:
+        candidates, notes = growth.prepare(candidates, transcript, args.series, args.episode, args.hook_variant)
     timer.mark("editorial", started)
     for warning in warnings[selection_warnings_end:]:
         if "RESULTADO_DEGRADADO" in warning:
@@ -1085,7 +1126,8 @@ def _run(
             "enhance": enhance_mode, "style": effective_style,
             "sfx": sfx_identity() if cache.root is not None and args.viral_fx == "on" else {},
             "flags": {name: getattr(args, name) for name in (
-                "framing", "viral_fx", "diagram_zoom", "split_webcam", "no_vertical",
+                "accent", "no_hook", "no_microzoom", "no_sfx", "framing", "viral_fx",
+                "diagram_zoom", "split_webcam", "no_vertical",
                 "no_subtitles", "no_vocal_boost", "isolate_vocals", "no_isolate_vocals",
             )},
         }
@@ -1159,11 +1201,17 @@ def _run(
             provenance = clip_provenance(session, edited, clip, original_intervals[index - 1]) if session else {}
             export_key = {"version": 2, "destination": str(render_dir), "index": index,
                           "clip": asdict(publication_clip), "source_url": source_url, "provenance": provenance}
+            if args.tiktok:
+                export_key["growth"] = notes[index - 1]
+            if args.cover:
+                export_cover(render_dir / f"clip_{index:02d}.mp4", workdir)
             saved = cache.get("export", export_key) if index not in rendered_now else None
             if index in rendered_now or saved is None or not valid_files(render_dir, index, saved, EXPORT_EXTENSIONS):
                 txt, meta = (render_dir / f"clip_{index:02d}.{ext}" for ext in EXPORT_EXTENSIONS)
                 atomic_write(txt, clip_post_text(publication_clip, source_url).encode("utf-8"))
                 info = clip_metadata(publication_clip, index, source_url)
+                if args.tiktok:
+                    info["crecimiento"] = notes[index - 1]
                 if provenance:
                     info.update({"inicio": clip.start, "fin": clip.end, "trazabilidad": provenance})
                 atomic_json(meta, info)
@@ -1207,7 +1255,7 @@ def _run(
     except PackageNotFoundError:
         package_version = None
     from . import editorial as editorial_module, selection as selection_module, vision as vision_module
-    build_files = [Path(__file__), Path(selection_module.__file__), Path(editorial_module.__file__),
+    build_files = [Path(__file__), Path(growth.__file__), Path(selection_module.__file__), Path(editorial_module.__file__),
                    Path(vision_module.__file__), Path(__file__).with_name("media.py"), Path(__file__).with_name("schema.py")]
     pipeline_digest = fingerprint([file_hash(path) for path in build_files])
     editorial_model = client.text_models["editorial"] if not args.no_editorial else None
@@ -1232,6 +1280,14 @@ def _run(
         output["trazabilidad"]["original_source_hash"] = session.source["source_sha256"]
         output["fuente"]["dominio_publicacion"] = (publication_domain or "original") if source_url else None
     for index, (row, clip) in enumerate(zip(output["clips"], candidates)):
+        growth_features = {}
+        if args.tiktok:
+            row["crecimiento"] = notes[index]
+            hidden = args.no_hook or args.no_subtitles or args.viral_fx == "off"
+            growth_features = {
+                "series": args.series, "hook_type": "sin_banner" if hidden else args.hook_variant,
+                "cta_type": "seguir_serie" if args.series else "editorial",
+            }
         applied_editorial_model = editorial_model if clip.razonamiento_editorial else None
         render_path = Path(row["archivo"]) if row["archivo"] else None
         row["trazabilidad"] = {
@@ -1239,6 +1295,7 @@ def _run(
             "render_hash": file_hash(render_path) if render_path else None,
             "features": {
                 "topic": clip.tags[0] if clip.tags else None,
+                **growth_features,
                 "model": applied_editorial_model,
                 "model_digest": client.known_model_digest(applied_editorial_model),
                 "prompt_hash": prompt_hash,

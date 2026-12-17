@@ -765,6 +765,7 @@ def build_video_filter(
     subtitles: Path | None,
     burn_subtitles: bool,
     viral_fx: bool,
+    microzoom: bool = True,
     duration: float,
     emphasis: list[float],
     pauses: list[float],
@@ -807,10 +808,10 @@ def build_video_filter(
         graph = ",".join(parts) if parts else "null"
 
     tail: list[str] = []
-    if viral_fx and vertical:
-        microzoom = _microzoom_filter(duration, emphasis, pauses, fps)
-        if microzoom:
-            tail.append(microzoom)
+    if viral_fx and vertical and microzoom:
+        zoom_filter = _microzoom_filter(duration, emphasis, pauses, fps)
+        if zoom_filter:
+            tail.append(zoom_filter)
     if burn_subtitles and subtitles and subtitles.exists():
         tail.append(_ass_filter(subtitles))
     if viral_fx and vertical:
@@ -892,6 +893,7 @@ def build_render_command(
     audio_seek: float | None = None,
     enhance: str = "off",
     viral_fx: bool = True,
+    microzoom: bool = True,
     duration: float | None = None,
     emphasis: list[float] | None = None,
     pauses: list[float] | None = None,
@@ -969,7 +971,7 @@ def build_render_command(
             enhance=enhance,
             subtitles=subtitles,
             burn_subtitles=burn_subtitles,
-            viral_fx=viral_fx,
+            viral_fx=viral_fx, microzoom=microzoom,
             duration=clip_duration,
             emphasis=emphasis or [],
             pauses=pauses or [],
@@ -1026,6 +1028,8 @@ def render_clip(
     isolate_vocals: bool | None = None,
     enhance: str = "off",
     viral_fx: bool = True,
+    microzoom: bool = True,
+    sounds: bool = True,
     emphasis: list[float] | None = None,
     pauses: list[float] | None = None,
     style: str = "auto",
@@ -1115,7 +1119,7 @@ def render_clip(
         style,
         emphasis_times,
         pause_times,
-    ) if viral_fx else []
+    ) if viral_fx and sounds else []
     options: dict[str, Any] = dict(
         crop=crop,
         subtitles=subtitles,
@@ -1126,7 +1130,7 @@ def render_clip(
         audio_source=audio_source,
         audio_seek=audio_seek,
         enhance=enhance,
-        viral_fx=viral_fx,
+        viral_fx=viral_fx, microzoom=microzoom,
         duration=clip_duration,
         emphasis=emphasis_times,
         pauses=pause_times,
@@ -1171,15 +1175,17 @@ def write_ass(
     title: str = "",
     viral_fx: bool = True,
     presentation_layout: bool = False,
+    accent: str | None = None,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        ass_from_transcript(
-            transcript, start, end, hook=hook, title=title, viral_fx=viral_fx,
-            presentation_layout=presentation_layout,
-        ),
-        encoding="utf-8",
+    content = ass_from_transcript(
+        transcript, start, end, hook=hook, title=title, viral_fx=viral_fx,
+        presentation_layout=presentation_layout,
     )
+    if accent:
+        bgr = accent[4:] + accent[2:4] + accent[:2]
+        content = content.replace("&H00CBEB91", "&H00" + bgr.upper())
+    path.write_text(content, encoding="utf-8")
 
 
 def safe_stem(name: str) -> str:
@@ -1190,3 +1196,19 @@ def safe_stem(name: str) -> str:
 def _ass_filter(subtitles: Path) -> str:
     escaped = str(subtitles.resolve()).replace("\\", "\\\\").replace("'", "\\'")
     return f"ass='{escaped}'"
+
+
+def export_cover(video: Path, directory: Path) -> None:
+    """Keep the preview guides separate from the clean still and rendered video."""
+    from .checkpoints import atomic_write
+
+    for suffix, filters in (
+        (".jpg", []),
+        (".preview.jpg", ["-vf", "drawbox=x=iw*0.06:y=ih*0.1:w=iw*0.78:h=ih*0.68:c=yellow@0.8:t=4"]),
+    ):
+        frame = directory / (video.stem + suffix)
+        run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", "0.5", "-i", str(video),
+             *filters, "-frames:v", "1", "-q:v", "2", str(frame)], capture=True)
+        if not frame.is_file() or not frame.stat().st_size:
+            raise ClipError(f"No se pudo extraer la portada de {video.name}")
+        atomic_write(video.with_suffix(suffix), frame.read_bytes())

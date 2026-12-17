@@ -124,6 +124,7 @@ class EditorialFeatures:
     prompt_hash: str | None = None
     source_kind: str | None = None
     source_edit_profile: str | None = None
+    series: str | None = None
 
 
 @dataclass(frozen=True)

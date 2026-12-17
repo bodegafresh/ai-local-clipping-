@@ -13,8 +13,8 @@ from .repository import encode, rows
 
 DIMENSIONS = ("topic", "duration", "style", "hook_type", "cta_type", "model", "model_digest", "prompt_hash",
               "pipeline_version", "has_face", "diagram", "subtitles", "composition", "weekday", "hour", "hashtag",
-              "source_kind", "source_edit_profile")
-OUTCOMES = (*VIDEO_METRICS, "engagement_rate", "comment_rate", "like_rate", "share_rate", "average_watch_ratio")
+              "source_kind", "source_edit_profile", "series")
+OUTCOMES = (*VIDEO_METRICS, "followers_per_1000_views", "engagement_rate", "comment_rate", "like_rate", "share_rate", "average_watch_ratio")
 LOCAL_ZONE = "America/Santiago"
 
 
@@ -25,9 +25,11 @@ def ratio(numerator, denominator):
 def derive(raw, duration):
     values = {name: raw.get(name) for name in VIDEO_METRICS}
     views = values["views"]
+    followers = values["attributed_followers"]
     actions = [values[key] for key in ("likes", "comments", "shares")]
     values.update({
         "engagement_rate": ratio(sum(actions) if None not in actions else None, views),
+        "followers_per_1000_views": ratio(1000 * followers if followers is not None else None, views),
         "like_rate": ratio(values["likes"], views),
         "comment_rate": ratio(values["comments"], views),
         "share_rate": ratio(values["shares"], views),

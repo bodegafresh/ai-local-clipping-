@@ -125,6 +125,29 @@ class PipelineIntegration(unittest.TestCase):
                 "--audio-mode", "studio", "--render-workers", "1", "--resource-report",
                 "--resume", "--cache-dir", root / "cache", "-o", root / "clips.json"]
 
+    def test_tiktok_series_and_cover(self):
+        with TemporaryDirectory() as directory, simulated_ollama() as (host, _):
+            root = Path(directory)
+            source, transcript = self.fixture(root, vertical=False)
+            render = root / "render"
+            args = self.flags(root, host, source, transcript, "educar")
+            args += ["--render-dir", render, "--series", "Python local", "--episode", "4",
+                     "--code-layout", "--cover", "--accent", "FE2090",
+                     "--hook-variant", "pregunta", "--clips", "1"]
+            log = root / "run.log"
+            self.assertEqual(self.run_cli(args, log), 0, log.read_text())
+            rows = json.loads((root / "clips.json").read_bytes())["clips"]
+            self.assertEqual(len(rows), 1)
+            row = rows[0]
+            self.assertEqual(row["crecimiento"]["episodio"], 4)
+            self.assertEqual(row["trazabilidad"]["features"]["series"], "Python local")
+            self.assertIn("Python local", (render / "clip_01.txt").read_text())
+            self.assertIn("9020FE", (render / "clip_01.ass").read_text())
+            self.assertTrue((render / "clip_01.jpg").read_bytes().startswith(b"\xff\xd8"))
+            self.assertTrue((render / "clip_01.preview.jpg").is_file())
+            meta = json.loads((render / "clip_01.json").read_bytes())
+            self.assertEqual(row["crecimiento"], meta["crecimiento"])
+
     def test_ctrl_c_during_selection_and_render_then_resume(self):
         with TemporaryDirectory() as directory, simulated_ollama() as (host, fake):
             root = Path(directory)
