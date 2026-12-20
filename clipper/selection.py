@@ -28,6 +28,8 @@ from .schema import (
     heuristic_candidates,
     normalize_selection,
     normalize_summary,
+    sanitize_candidate,
+    snap_clip_to_sentence_boundaries,
 )
 
 
@@ -497,6 +499,7 @@ def select_clips(
     sleeper: Callable[[float], None] = sleep,
     cache: Checkpoints | None = None,
     feedback: tuple[dict, dict] | None = None,
+    opportunities: tuple[dict, ...] | list[dict] = (),
 ) -> SelectionResult:
     deadline = clock() + policy.seconds
     overlap = min(15.0, settings.max_duration / 2) if overlap_seconds is None else validate_overlap(overlap_seconds)
@@ -553,6 +556,20 @@ def select_clips(
             client.telemetry.event("candidate_rejected", "ranking", reason="deduplicated", count=len(qualified)-len(pool))
         if ranking_key is not None and not selection.failures:
             cache.put("ranking", ranking_key, [asdict(clip) for clip in pool])
+    hints = []
+    for hint in opportunities:
+        start, end = snap_clip_to_sentence_boundaries(
+            hint["start"], hint["end"], transcript, min_duration=settings.min_duration,
+            max_duration=settings.max_duration, video_duration=transcript.total_duration(),
+        )
+        if 0 <= start < end <= transcript.total_duration() and settings.min_duration <= end-start <= settings.max_duration:
+            text = transcript.text_for_range(start, end)
+            hints.append(sanitize_candidate(ClipCandidate(start, end, text[:70], text[:250], [],
+                "Oportunidad de montaje revalidada en la transcripción maestra.", .01), applied_style, source=text))
+    if hints:
+        pool = dedupe_candidates([*pool, *filter_low_quality_candidates(
+            hints, transcript, style=applied_style, min_words=min_words, allow_fallback=False,
+        )], len(pool) + len(hints))
     ranked = dedupe_candidates(pool, settings.clip_count)
 
     if len(ranked) < settings.clip_count:
