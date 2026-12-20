@@ -361,9 +361,11 @@ class OllamaClient:
 
     def chat_with_images(
         self, model: str, prompt: str, images: list[str], *, budget: RequestBudget | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         return self._generate(
-            "/api/chat", model, prompt, VISION_RESPONSE_FORMAT, "vision", images=images, budget=budget
+            "/api/chat", model, prompt, VISION_RESPONSE_FORMAT if response_format is None else response_format,
+            "vision", images=images, budget=budget
         )
 
     def _effective_profile(

@@ -1,0 +1,15 @@
+{
+  "description": "Synthetic representations derived from the reported incidents",
+  "case_01": {"duration": 1275.754, "silence": [0.001, 458.730479], "hallucination": [60, 70], "voice": [460, 465]},
+  "case_02": {
+    "duration": 3181.954,
+    "silence": [1878.764521, 2193.743229],
+    "segments": [
+      {"start": 1865.7, "end": 1870.7, "text": "Se terminó el tiempo de trabajo. Volvemos en cinco minutos."},
+      {"start": 1870.7, "end": 2194.02, "text": "ese rato me hablan estos lo"},
+      {"start": 2194.02, "end": 2199.44, "text": "Listo, acabaron los cinco minutos de descanso."},
+      {"start": 2199.44, "end": 2202.2, "text": "Volvemos por los veinticinco minutos."},
+      {"start": 2203, "end": 2210, "text": "Explicamos mocks y analizamos el error HTTP 503."}
+    ]
+  }
+}

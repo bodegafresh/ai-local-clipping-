@@ -72,6 +72,8 @@ from .source_edit.commands import (
     add_source_edit_options, check_source_edit_destinations, clip_provenance, review_source_edit,
     validate_source_edit_options,
 )
+from .source_edit.diagnostics import begin_run, diagnostics_main, finish_run
+from .source_edit.editorial import preferences
 from .source_edit.plan import Interval
 from .source_edit.session import Session, read_json
 from .telemetry import RunTelemetry, inference_scope
@@ -418,6 +420,9 @@ def _render_one_clip(
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["diagnostics"]:
+        return diagnostics_main(argv[1:])
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.code_layout:
@@ -523,6 +528,12 @@ def main(argv: list[str] | None = None) -> int:
                           file=sys.stderr if status != "complete" else sys.stdout)
                 except OSError:
                     print("No se pudo guardar el informe de ejecución.", file=sys.stderr)
+            if getattr(args, "diagnostic_root", None):
+                try:
+                    finish_run(args.diagnostic_root, telemetry.report(status, exit_code=exit_code, error_kind=error_kind),
+                               warnings, cache.events)
+                except (OSError, ValueError) as exc:
+                    print(f"No se pudo finalizar el diagnóstico local: {exc}", file=sys.stderr)
 
 
 def _print_inference_metrics(metrics: InferenceMetrics) -> None:
@@ -613,6 +624,8 @@ def _run(
     url: str | None = None
     if session_required:
         root = args.source_edit_session.expanduser().resolve() if args.source_edit_session else None
+        if editing and root:
+            begin_run(args, root, cache.run_id)
         started = timer.start("source_edit_source")
         if (
             root and root == Path(args.input).expanduser().resolve()
@@ -630,6 +643,10 @@ def _run(
                 warning = f"Se seleccionó explícitamente la versión rechazada {edited.version}."
                 warnings.append(warning)
                 print(warning, file=sys.stderr)
+        if editing and not getattr(args, "diagnostic_root", None):
+            begin_run(args, session.root, cache.run_id)
+        if editing:
+            cache.diagnostic_root = args.diagnostic_root
         source = str(video)
         url = session.source.get("acquisition_url")
         print(f"Sesión: {session.root}")
@@ -747,13 +764,15 @@ def _run(
         check_source_edit_destinations(args, session, video)
     session_analysis = session.root / "analysis" / "enrichment.json" if session else None
     previous_analysis = None
+    previous_raw = None
     if not edited and session_analysis and session_analysis.is_file() and "enrichment" not in cache.forced:
         try:
             payload = read_json(session_analysis)
-            if (isinstance(payload, dict) and payload.get("asr_version") == VALIDATION_VERSION
-                    and isinstance(payload.get("payload"), dict)
+            if (isinstance(payload, dict) and isinstance(payload.get("payload"), dict)
                     and payload.get("digest") == fingerprint(payload["payload"])):
-                previous_analysis = payload
+                previous_raw = payload
+                if payload.get("asr_version") == VALIDATION_VERSION:
+                    previous_analysis = payload
             else:
                 warnings.append("Se ignoró un análisis local incompatible.")
         except ClipError:
@@ -790,7 +809,7 @@ def _run(
             raw_inputs = {
                 "audio": audio_inputs, "backend": args.whisper_backend, "model": args.whisper_model,
                 "language": args.whisper_language, "device": args.whisper_device, "prompt": args.whisper_prompt,
-                "decoder_policy": VALIDATION_VERSION,
+                "decoder_policy": 2,
                 "implementation": _package_versions("openai-whisper", "faster-whisper", "ctranslate2", "torch")
                 if cache.root is not None else None,
             }
@@ -800,7 +819,10 @@ def _run(
             or (not args.transcript and previous_analysis.get("whisper") == session_whisper_identity)
         )
         raw = cache.get("transcript", raw_inputs)
-        if matching_analysis:
+        if previous_raw and "transcript" not in cache.forced and (
+            previous_raw.get("inputs") == session_analysis_inputs
+            or not args.transcript and previous_raw.get("whisper") == session_whisper_identity
+        ):
             analysis_transcript = session.root / "analysis" / "transcript.raw.json"
             if analysis_transcript.is_file():
                 raw = read_json(analysis_transcript)
@@ -891,14 +913,21 @@ def _run(
             atomic_json(session.root / "analysis" / "media.json", {
                 "duration": duration, "source_sha256": session.source["source_sha256"],
                 "streams": [{key: item[key] for key in ("codec_type", "codec_name", "width", "height",
-                                                        "sample_rate", "channels", "avg_frame_rate") if key in item}
+                                                        "sample_rate", "channels", "avg_frame_rate",
+                                                        "time_base", "index", "start_time") if key in item}
                             for item in streams],
             })
             atomic_json(session_analysis, {"inputs": session_analysis_inputs, "payload": payload,
                                            "whisper": session_whisper_identity, "asr_version": VALIDATION_VERSION,
                                            "digest": fingerprint(payload)})
+            session.snapshot_analysis(cache.run_id)
         settings = {
             "profile": args.source_edit_profile, "budget": args.source_edit_budget,
+            "structural": True, "budget_explicit": args.source_edit_budget_explicit,
+            "visual_model": args.source_edit_visual_model,
+            "capture_inference": args.source_edit_capture_inference,
+            "preferences": preferences(read_json(args.source_edit_preferences.expanduser()), args.source_edit_profile)
+            if args.source_edit_preferences else {},
             "silence_threshold": args.source_edit_silence_threshold, "silence_retain": args.source_edit_silence_retain,
             "trim_silent_intro": args.source_edit_trim_silent_intro,
             "fillers": args.source_edit_fillers == "on", "repetitions": args.source_edit_repetitions == "on",

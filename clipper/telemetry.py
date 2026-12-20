@@ -138,6 +138,7 @@ class RunTelemetry:
             key = (row["role"], row["endpoint"], scope)
             self._attempts[key] += 1
             row["attempt"] = self._attempts[key]
+            row["request_id"] = f"{self.run_id}:{len(self.requests) + 1}"
             self.requests.append(row)
 
     def clip(

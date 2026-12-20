@@ -134,7 +134,10 @@ def validate_render(
             "duration_tolerance": tolerance, "audio_end_offset": skew, "audio_start_offset": audio_gap,
             "video_dimensions": dimensions(rendered), "audio_tracks": audio_count,
             "exact_copy": identical, "audio_samples": samples, "visual_samples": visual_samples, "dts_by_stream": clock,
-            "software_decode": "passed" if level == "full" else "not_requested"}
+            "software_decode": "passed" if level == "full" else "not_requested",
+            "streams": [{key: item[key] for key in ("index", "codec_type", "codec_name", "width", "height",
+                                                      "time_base", "start_time", "duration", "avg_frame_rate",
+                                                      "sample_rate", "channels") if key in item} for item in streams]}
 
 
 def _volume(file: Path, start: float, length: float, track: int) -> float:
