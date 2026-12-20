@@ -298,3 +298,7 @@ Consulta el [plan de grabación y experimento de cuatro semanas](docs/plan-tikto
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+
+## B16–B20 · Producción desde varias grabaciones
+
+`clips compose` analiza grabaciones numeradas y tomas alternativas, monta un maestro versionado y conserva las referencias al material original para los clips posteriores. Consulta la [guía de producción local](docs/b16-b20/README.md) para preparar grabaciones, usar Ollama, revisar uniones y validar el diagnóstico.

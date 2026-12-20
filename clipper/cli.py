@@ -152,6 +152,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-duration", type=float, default=None, help="Duración mínima de cada clip en segundos (gaming: 20)")
     parser.add_argument("--max-duration", type=float, default=None, help="Duración máxima de cada clip en segundos (gaming: 42)")
     parser.add_argument("--whisper-model", default="medium", help="Modelo de Whisper (tiny, base, small, medium, large-v3)")
+    parser.add_argument("--audio-track", type=int, help="Índice de pista de voz, empezando en 0")
     parser.add_argument("--whisper-language", default="es", help="Idioma para Whisper o 'auto' para detección automática")
     parser.add_argument(
         "--whisper-prompt",
@@ -419,12 +420,17 @@ def _render_one_clip(
     return crop, framing_mode, local_warnings, timings
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, composition: dict | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["compose"]:
+        from .compose.cli import compose_main
+
+        return compose_main(argv[1:])
     if argv[:1] == ["diagnostics"]:
         return diagnostics_main(argv[1:])
     parser = build_parser()
     args = parser.parse_args(argv)
+    args.composition = composition
     if args.code_layout:
         args.no_microzoom = args.no_sfx = True
         args.accent = args.accent or "50C8FF"
@@ -695,6 +701,10 @@ def _run(
     source_has_audio = bool(audio_tracks)
     evidence_started = timer.start("acoustic_evidence")
     audio_track, track_silences = track_evidence(video, audio_tracks, duration, cache)
+    if args.audio_track is not None:
+        if not 0 <= args.audio_track < audio_tracks:
+            raise ClipError("La pista indicada en --audio-track no existe.")
+        audio_track = args.audio_track
     timer.mark("acoustic_evidence", evidence_started)
     silence_evidence = track_silences[audio_track] if track_silences else []
     findings = []
@@ -1009,6 +1019,7 @@ def _run(
         client, transcript, pool_settings, chunk_chars=args.chunk_chars,
         overlap_seconds=args.chunk_overlap_seconds, style=effective_style,
         min_words=args.min_clip_words, policy=policy, cache=cache, feedback=feedback,
+        opportunities=args.composition["hints"] if args.composition else (),
     )
     timer.record("ollama_model_check", selection.model_check_seconds)
     timer.mark("ollama_texto", started + selection.model_check_seconds)
@@ -1227,7 +1238,8 @@ def _run(
         rendered_now = {job[0] for job in jobs}
         for index, clip in enumerate(candidates, 1):
             publication_clip = replace(clip, start=publication_starts[index - 1]) if publication_starts else clip
-            provenance = clip_provenance(session, edited, clip, original_intervals[index - 1]) if session else {}
+            provenance = (clip_provenance(session, edited, clip, original_intervals[index - 1]) if session else
+                          _compose_provenance(args.composition, clip))
             export_key = {"version": 2, "destination": str(render_dir), "index": index,
                           "clip": asdict(publication_clip), "source_url": source_url, "provenance": provenance}
             if args.tiktok:
@@ -1320,7 +1332,8 @@ def _run(
         applied_editorial_model = editorial_model if clip.razonamiento_editorial else None
         render_path = Path(row["archivo"]) if row["archivo"] else None
         row["trazabilidad"] = {
-            **(clip_provenance(session, edited, clip, original_intervals[index]) if session else {}),
+            **(clip_provenance(session, edited, clip, original_intervals[index]) if session else
+               _compose_provenance(args.composition, clip)),
             "render_hash": file_hash(render_path) if render_path else None,
             "features": {
                 "topic": clip.tags[0] if clip.tags else None,
@@ -1328,6 +1341,7 @@ def _run(
                 "model": applied_editorial_model,
                 "model_digest": client.known_model_digest(applied_editorial_model),
                 "prompt_hash": prompt_hash,
+                **({"source_kind": "master"} if args.composition else {}),
                 **({"source_kind": "edited" if edited else "original",
                     "source_edit_profile": edited.manifest["profile"] if edited else None} if session else {}),
             },
@@ -1342,6 +1356,17 @@ def _run(
         print(f"  {index:02d}. {clip.start:.1f}-{clip.end:.1f}s  {clip.title}")
     return 0
 
+
+
+def _compose_provenance(composition: dict | None, clip: ClipCandidate) -> dict:
+    if not composition:
+        return {}
+    from .compose.project import master_to_sources
+
+    return {"composition_id": composition["project_id"], "master_version": composition["version"],
+            "source_hash": composition["master_sha256"],
+            "effective_interval": {"start": clip.start, "end": clip.end},
+            "original_intervals": master_to_sources(composition["timeline"], clip.start, clip.end)}
 
 
 def _source_enrichment(payload: dict, duration: float) -> AudioEnrichment:
