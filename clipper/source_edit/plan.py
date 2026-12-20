@@ -48,6 +48,8 @@ class Decision:
     evidence: tuple[str, ...] = ()
     semantic_risk: str = "unknown"
     visual_risk: str = "unknown"
+    context_before: str = ""
+    context_after: str = ""
 
     @property
     def interval(self) -> Interval:

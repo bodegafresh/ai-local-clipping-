@@ -11,7 +11,7 @@ from .checkpoints import Checkpoints
 from .media import run
 from .schema import Segment, Transcript
 
-VALIDATION_VERSION = 2
+VALIDATION_VERSION = 3
 MARKER = re.compile(r"silence_(start|end):\s*([\d.eE+-]+)")
 
 
@@ -94,6 +94,14 @@ def validate_asr(transcript: Transcript, silences: list[tuple[float, float]]) ->
         raw_words = segment.words
         silent_words = [word for word in raw_words if _in_silence(word.start, word.end, silences, starts)]
         silent = _in_silence(segment.start, segment.end, silences, starts)
+        duration = segment.end - segment.start
+        sparse = duration >= 30 and len(segment.text.split()) / duration < .75
+        if sparse and not raw_words and any(
+            min(segment.end, hi) - max(segment.start, lo) >= .85 * duration for lo, hi in silences
+        ):
+            findings.append({"segment": index, "start": segment.start, "end": segment.end,
+                             "action": "discard", "reason": "sparse_coarse_timing_in_confirmed_silence"})
+            continue
         if not silent and not silent_words:
             kept.append(segment)
             continue

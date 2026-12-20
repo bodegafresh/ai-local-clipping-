@@ -20,6 +20,8 @@ from ..checkpoints import Checkpoints, atomic_json, atomic_write, destination_lo
 from ..media import download_video, is_url, write_srt
 from ..media_checkpoints import binary_identity
 from ..schema import ClipCandidate, ClipError, clip_metadata, clip_post_text, normalize_source_url
+from .diagnostics import ANALYSIS, RUN_ID
+from .review_form import review_controls, row_controls
 from .analysis import PROMPT, analyze, cached_visual, probe_streams
 from .plan import (SCHEMA_VERSION, Decision, Interval, Timeline, load_decisions, protected_speech,
                    remap_enrichment, validate_decisions)
@@ -138,7 +140,8 @@ class Session:
         media_name = _media_name(manifest)
         declared = manifest.get("hashes", {})
         artifacts = (*ARTIFACTS, media_name)
-        if manifest.get("asr_version") == VALIDATION_VERSION:
+        artifacts += tuple(f"analysis/{name}" for name in ANALYSIS if f"analysis/{name}" in declared)
+        if "review/transcript.srt" in declared:
             artifacts += ("review/transcript.srt",)
         elif "edited_transcript.srt" in declared:
             artifacts += ("edited_transcript.srt",)
@@ -241,9 +244,18 @@ class Session:
             edited = self.read_version(directory.name, explicit=True)
             report = read_json(edited.video.with_name("edit_report.json"))
             validation = read_json(edited.video.with_name("validation.json"))
-            intervals = read_json(edited.video.with_name("edit_plan.json"))["removed"]
+            plan = read_json(edited.video.with_name("edit_plan.json"))
+            intervals = plan["removed"]
+            run_id = edited.manifest.get("run_id")
+            journal = self.root / "runs" / run_id / "run.json" if isinstance(run_id, str) and RUN_ID.fullmatch(run_id) else None
+            run_data = read_json(journal) if journal and journal.is_file() else {}
+            asr = directory / "analysis" / "asr_validation.json"
             cuts = {(item["start"], item["end"]) for item in intervals}
             report.update({"review_status": self.review_status(edited.version), "validation": validation,
+                           "commit": run_data.get("environment", {}).get("commit"),
+                           "inference": run_data.get("counters", {}), "stage_timings": run_data.get("stages", []),
+                           "settings": plan.get("settings", {}),
+                           "asr_findings": len(read_json(asr).get("findings", [])) if asr.is_file() else None,
                            "reduction_ratio": report["removed_seconds"] / report["original_duration"],
                            "common_cuts_previous": len(cuts & last_cuts), "different_cuts_previous": len(cuts ^ last_cuts)})
             rows[0]["duration"] = report["original_duration"]
@@ -305,6 +317,14 @@ class Session:
                     atomic_json(target, body)
             atomic_json(path, payload)
 
+    def snapshot_analysis(self, run_id: str) -> None:
+        destination = self.root / "runs" / run_id / "analysis"
+        destination.mkdir(parents=True, exist_ok=True)
+        for name in ANALYSIS:
+            source = self.root / "analysis" / name
+            if source.is_file():
+                shutil.copyfile(source, destination / name)
+
     def analyze_and_render(
         self, *, video: Path, duration: float, enrichment: AudioEnrichment, settings: dict, client: Any,
         cache: Checkpoints, warnings: list[str], plan_in: Path | None, plan_out: Path | None, render: bool,
@@ -312,35 +332,86 @@ class Session:
     ) -> EditedSource | None:
         start = perf_counter()
         digest = self.source["source_sha256"]
-        replacements = load_decisions(read_json(plan_in), digest, duration) if plan_in else []
+        imported = read_json(plan_in) if plan_in else None
+        replacements = load_decisions(imported, digest, duration) if plan_in else []
         manual_ids = {item.id for item in replacements if item.action in {"REMOVE", "SHORTEN"}} if plan_in else None
-        decisions, tokens = analyze(video, duration, enrichment.transcript, streams, settings, client, cache,
-                                   digest, warnings, manual_ids=manual_ids)
+        review_version = imported.get("review_base_version") if imported else None
+        if review_version is not None:
+            if not isinstance(review_version, str):
+                raise ClipError("Identificador de versión inválido.")
+            base = self.read_version(review_version, explicit=True)
+            original_plan = read_json(base.video.with_name("edit_plan.json"))
+            if imported.get("review_plan_sha256") != fingerprint(original_plan):
+                raise ClipError("La revisión no corresponde al plan verificado.")
+            decisions = [Decision(**item) for item in original_plan["decisions"]]
+            tokens = {key: Interval(**item) for key, item in original_plan.get("validated_tokens", {}).items()}
+            if cache.telemetry:
+                cache.telemetry.resources["source_structure"] = {
+                    **original_plan.get("structure", {}), "execution": "REUSED_FOR_HUMAN_REVIEW",
+                }
+        else:
+            decisions, tokens = analyze(video, duration, enrichment.transcript, streams, settings, client, cache,
+                                        digest, warnings, manual_ids=manual_ids)
         if plan_in:
-            revised = {item.id: item for item in replacements}
-            defaults = {decision.id: decision for decision in decisions}
-            # Plan imports cannot bypass a previous visual protection or the speech guard.
-            decisions = [item for item in decisions if item.id not in revised and item.action in {"KEEP", "REVIEW"}]
+            revised = {item.id for item in replacements}
+            if len(revised) != len(replacements):
+                raise ClipError("La revisión contiene identificadores duplicados.")
+            defaults = {item.id: item for item in decisions}
+            if review_version and not revised <= defaults.keys():
+                raise ClipError("La revisión contiene identificadores ajenos a esa versión.")
+            decisions = [item for item in decisions if item.id not in revised and
+                         (review_version or item.action in {"KEEP", "REVIEW"})]
             for item in replacements:
                 previous = defaults.get(item.id)
-                if (item.action in {"REMOVE", "SHORTEN"} and
-                    (previous is None or previous.interval != item.interval or previous.action == "REVIEW")):
-                    checked = (settings["visual"] != "off" and 0 <= item.start < item.end <= duration
-                               and cached_visual(video, item.interval, cache, digest))
-                    if not checked:
-                        item = replace(item, action="REVIEW", reason="La corrección no tiene respaldo visual suficiente.")
+                if review_version and previous.action == "KEEP" and (
+                    item.action != "KEEP" or item.interval != previous.interval
+                ):
+                    raise ClipError("La revisión modifica intervalos previamente protegidos.")
+                if item.action in {"REMOVE", "SHORTEN"}:
+                    within = previous and previous.start <= item.start < item.end <= previous.end
+                    human = review_version and imported.get("confirm_visual_review") is True and within and any(
+                        lo <= item.start + .001 and hi >= item.end - .001
+                        for lo, hi in (settings.get("verified_silences") or [])
+                    )
+                    unchanged = previous and previous.interval == item.interval and previous.action in {"REMOVE", "SHORTEN"}
+                    if human:
+                        item = replace(item, evidence=("human_review", "confirmed_quiet"),
+                                       reason="El usuario verificó la imagen del intervalo silencioso.")
+                    elif not unchanged:
+                        checked = (not review_version and settings["visual"] != "off" and
+                                   0 <= item.start < item.end <= duration and cached_visual(video, item.interval, cache, digest))
+                        if not checked:
+                            item = replace(item, action="REVIEW",
+                                           reason="Límites, silencio o confirmación visual insuficientes.")
                 decisions.append(item)
         decisions, removed = validate_decisions(decisions, duration, protected_speech(enrichment.transcript), tokens)
         timeline = Timeline(duration, removed)
         if cache.telemetry:
             cache.telemetry.stage("source_edit_analysis", perf_counter() - start)
         model = client.text_models["source_editor"]
+        journal = self.root / "runs" / cache.run_id
+        structure = cache.telemetry.resources.get("source_structure", {}) if cache.telemetry else {}
+        capture = [{"block": row["id"], **row["capture"]} for row in structure.get("blocks", []) if "capture" in row]
+        structure = {**structure, "blocks": [{key: value for key, value in row.items() if key != "capture"}
+                                           for row in structure.get("blocks", [])]}
+        if cache.telemetry:
+            cache.telemetry.resources["source_structure"] = structure
+        if capture:
+            atomic_json(journal / "inference.private.json", capture)
         plan = {"schema_version": SCHEMA_VERSION, "source_sha256": digest, "duration": duration, "settings": settings,
                 "model": model, "model_digest": client.known_model_digest(model), "prompt_hash": fingerprint(PROMPT),
-                "decisions": [asdict(item) for item in decisions], "removed": [asdict(item) for item in removed],
+                "decisions": [asdict(item) for item in decisions], "structure": structure, "run_id": cache.run_id,
+                "visual_inference": cache.telemetry.resources.get("source_visual_inference") if cache.telemetry else None,
+                "review_base_version": review_version,
+                "validated_tokens": {key: asdict(item) for key, item in tokens.items()},
+                "speech_guards": [asdict(item) for item in protected_speech(enrichment.transcript)], "removed": [asdict(item) for item in removed],
                 "kept": [asdict(span) for span in timeline.spans],
                 "estimated_duration": timeline.edited_duration, "warnings": list(warnings)}
         plan_hash = fingerprint(plan)
+        atomic_json(journal / "edit_plan.json", plan)
+        analysis = journal / "analysis"
+        if not analysis.is_dir():
+            self.snapshot_analysis(cache.run_id)
         if plan_out:
             target = plan_out.expanduser().resolve()
             if target.suffix.lower() != ".json" or target == video.resolve():
@@ -354,7 +425,8 @@ class Session:
             print(f"Plan de edición: {path}")
             return None
 
-        decision_contract = {field: value for field, value in plan.items() if field != "warnings"}
+        decision_contract = {field: value for field, value in plan.items() if field not in {"warnings", "structure", "run_id"}}
+        decision_contract["coverage"] = [structure.get("state"), structure.get("coverage")]
         key = fingerprint({"plan": decision_contract, "enrichment": asdict(enrichment), "encoder": encoder,
                            "renderer": 2, "device": str(device), "ffmpeg": binary_identity("ffmpeg"),
                            "ffprobe": binary_identity("ffprobe")})
@@ -405,6 +477,9 @@ class Session:
                     "VALIDATED" if removed else "NO_CHANGES"
                 )
                 report = {"version": version, "processing_status": processing, "media": target.name,
+                          "run_id": cache.run_id, "structure": structure,
+                          "reduction_ratio": (duration - timeline.edited_duration) / duration,
+                          "cuts_per_minute": len(removed) * 60 / duration,
                           "no_changes_reason": ("review_pending" if unresolved else "no_safe_candidates") if not removed else None,
                           "source_editor": cache.telemetry.resources.get("source_editor_evidence") if cache.telemetry else None, "profile": settings["profile"], "model": model, "original_duration": duration,
                           "edited_duration": timeline.edited_duration, "removed_seconds": duration - timeline.edited_duration,
@@ -417,11 +492,15 @@ class Session:
                 atomic_json(stage / "validation.json", validation)
                 atomic_json(stage / "edit_report.json", report)
                 report_html(stage / "edit_report.html", video, decisions, timeline, report,
-                            enrichment, mapped)
+                            enrichment, mapped, plan)
+                shutil.copytree(analysis, stage / "analysis")
                 hashes = {name: file_hash(stage / name)
-                          for name in (*ARTIFACTS, target.name, "review/transcript.srt")}
+                          for name in (*ARTIFACTS, target.name, "review/transcript.srt",
+                                       *(f"analysis/{name}" for name in ANALYSIS
+                                         if (stage / "analysis" / name).is_file()))}
                 atomic_json(stage / "manifest.json", {"schema_version": SCHEMA_VERSION, "version": version,
                             "key": key, "created_at": now(), "source_sha256": digest, "edit_plan_sha256": plan_hash,
+                            "run_id": cache.run_id,
                             "profile": settings["profile"], "model": model, "media": target.name,
                             "asr_version": VALIDATION_VERSION, "processing_status": processing,
                             "hashes": hashes})
@@ -439,9 +518,10 @@ def _media_name(manifest: dict) -> str:
 
 def report_html(
     path: Path, video: Path, decisions: list[Decision], timeline: Timeline, report: dict,
-    original: AudioEnrichment, edited: AudioEnrichment,
+    original: AudioEnrichment, edited: AudioEnrichment, plan: dict,
 ) -> None:
     rows = []
+    css, controls, script = review_controls(plan, report["version"])
     media = escape(report["media"], quote=True)
     for decision in decisions:
         at = max(0, decision.start - 1)
@@ -453,25 +533,26 @@ def report_html(
         after = edited.transcript.text_for_range(max(0, mapped - 1), min(timeline.edited_duration, mapped + 1))[:300]
         evidence = escape(", ".join(decision.evidence))
         confidence = f"{decision.confidence:.2f}" if decision.confidence is not None else "—"
-        rows.append(f"<tr><td>{escape(decision.category)}</td><td>{escape(decision.action)}</td>"
+        rows.append(f"<tr data-decision><td>{escape(decision.category)}</td><td>{escape(decision.action)}</td>"
                     f"<td>{decision.start:.2f}–{decision.end:.2f}</td><td>{escape(decision.reason)}</td>"
                     f"<td>{confidence}<br>{evidence}</td>"
                     f"<td><details><summary>Comparar texto</summary><p>Original · {escape(before)}</p>"
                     f"<p>Depurado · {escape(after)}</p></details>"
                     f"<a href='{escape(video.as_uri(), quote=True)}#t={at:.3f}'>Original</a> "
-                    f"<a href='{media}#t={max(0, mapped-1):.3f}'>Unión</a></td></tr>")
+                    f"<a href='{media}#t={max(0, mapped-1):.3f}'>Unión</a></td><td>{row_controls(decision)}</td></tr>")
     notice = "".join(f"<li>{escape(item)}</li>" for item in report["warnings"])
     html = (
         "<!doctype html><html lang='es'><meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
         "<title>Revisión de edición</title><style>body{font:1rem system-ui;margin:2rem auto;padding:0 1rem;"
         "max-width:72rem;color-scheme:light dark}video{width:min(46%,32rem);vertical-align:top}td,th{padding:.5rem;"
-        "text-align:left}table{width:100%}</style><h1>Revisión de edición</h1>"
+        f"text-align:left}}table{{width:100%}}{css}</style><h1>Revisión de edición</h1>"
         f"<p>{escape(report['version'])} · {report['original_duration']:.2f} s → {report['edited_duration']:.2f} s · "
-        f"{report['cuts']} cortes</p><ul>{notice}</ul>"
+        f"{report['cuts']} cortes · cobertura semántica {report['structure'].get('coverage', 0):.0%}</p><ul>{notice}</ul>"
+        f"{controls}"
         f"<h2>Original y depurado</h2><video controls preload='metadata' src='{escape(video.as_uri(), quote=True)}' "
         f"aria-label='Original'></video> <video controls preload='metadata' src='{media}' aria-label='Depurado'></video>"
         "<h2>Decisiones</h2><table><thead><tr><th>Categoría</th><th>Acción</th><th>Tiempo original (s)</th>"
-        "<th>Justificación</th><th>Confianza y evidencia</th><th>Contexto</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
-        "<p><a href='review/transcript.srt'>Subtítulos</a> · <a href='edit_plan.json'>Plan</a></p></html>"
+        "<th>Justificación</th><th>Confianza y evidencia</th><th>Contexto</th><th>Revisión</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
+        "<p><a href='review/transcript.srt'>Subtítulos</a> · <a href='edit_plan.json'>Plan</a></p>" + script + "</html>"
     )
     atomic_write(path, html.encode("utf-8"))

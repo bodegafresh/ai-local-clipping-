@@ -22,7 +22,11 @@ def add_source_edit_options(parser: argparse.ArgumentParser) -> None:
     editing.add_argument("--source-edit-profile", choices=("conservative", "balanced", "aggressive"),
                          default="conservative")
     editing.add_argument("--source-edit-model")
-    editing.add_argument("--source-edit-budget", type=float, default=90)
+    editing.add_argument("--source-edit-visual-model", help="Modelo Ollama opcional para revisar cambios ambiguos")
+    editing.add_argument("--source-edit-budget", type=float, help="Presupuesto total en segundos; omitido se escala por duración")
+    editing.add_argument("--source-edit-preferences", type=Path, help="Preferencias JSON por perfil")
+    editing.add_argument("--source-edit-capture-inference", action="store_true",
+                         help="Guarda prompts y respuestas estructurales en el diagnóstico local")
     editing.add_argument("--source-edit-silence-threshold", type=float, default=90)
     editing.add_argument("--source-edit-silence-retain", type=float, default=4)
     editing.add_argument("--source-edit-trim-silent-intro", action="store_true",
@@ -63,6 +67,9 @@ def validate_source_edit_options(parser: argparse.ArgumentParser, args: argparse
         parser.error("--source-edit-refresh requiere registrar una publicación")
     if args.clip_source == "edited" and args.source_edit == "off" and not args.source_edit_session:
         parser.error("Indica --source-edit-session o usa el MP4 depurado directamente")
+    args.source_edit_budget_explicit = args.source_edit_budget is not None
+    if args.source_edit_budget is None:
+        args.source_edit_budget = 90
     for field, minimum in (("budget", 0), ("silence_threshold", 0.1), ("silence_retain", 0.5)):
         value = getattr(args, f"source_edit_{field}")
         if not math.isfinite(value) or value < minimum:

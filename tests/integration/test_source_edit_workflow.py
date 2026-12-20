@@ -345,6 +345,70 @@ class SourceEditWorkflow(unittest.TestCase):
         self.assertEqual(file_hash(before / "edited.mp4"), fingerprint)
         self.assertFalse(self.clips.exists())
 
+    def test_b102_profile_comparison_and_diagnostic_frames(self):
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=navy:s=160x90:r=12",
+            "-f", "lavfi", "-i", "sine=f=440:r=48000",
+            "-af", "volume=0:enable='between(t,5,39)+between(t,44,52)'", "-t", "57",
+            "-c:v", "libx264", "-threads", "2", "-c:a", "aac", str(self.source),
+        ], check=True, capture_output=True, timeout=30)
+        self.speech.write_text(json.dumps({"segments": [
+            {"start": 1, "end": 4.8, "text": "Se terminó el tiempo, volvemos en unos minutos."},
+            {"start": 39.2, "end": 41, "text": "Acabó el descanso. Continuamos."},
+            {"start": 42, "end": 43.8, "text": "Voy a esperar la respuesta de Codex."},
+            {"start": 52.2, "end": 56, "text": "Ahí respondió. Analicemos el error HTTP 503."},
+        ]}), encoding="utf-8")
+        for profile in ("conservative", "balanced", "aggressive"):
+            self.assertEqual(self.run_source("--source-edit", "only", "--source-edit-profile", profile,
+                                             "--transcript", self.speech), 0)
+        for number, expected in ((1, 0), (2, 1), (3, 2)):
+            path = self.session / f"versions/v{number:03}"
+            report = json.loads((path / "edit_report.json").read_text())
+            self.assertEqual(report["cuts"], expected)
+            self.assertIn("HTTP 503", (path / "edited_transcript.json").read_text())
+        from clipper.source_edit.diagnostics import export_bundle, replay_bundle
+        target = self.root / "evidence.zip"
+        report = export_bundle(self.session, target, level="standard", version_id="v003", frames=1)
+        self.assertEqual(len(report["media"]), 3)
+        self.assertTrue(replay_bundle(target)["matches_export"])
+
+    def test_b102_human_review_publishes_new_version_without_model(self):
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=12",
+            "-f", "lavfi", "-i", "sine=f=440:r=48000",
+            "-af", "volume=0:enable='between(t,3,13)'", "-t", "18",
+            "-c:v", "libx264", "-threads", "2", "-c:a", "aac", str(self.source),
+        ], check=True, capture_output=True, timeout=30)
+        self.speech.write_text(json.dumps({"segments": [
+            {"start": .2, "end": 2.5, "text": "Esperemos a que compile el proyecto."},
+            {"start": 13.5, "end": 16, "text": "Ya terminó. Explicamos el resultado."},
+        ]}), encoding="utf-8")
+        flags = ("--source-edit", "only", "--source-edit-silence-threshold", "4",
+                 "--source-edit-silence-retain", "2")
+        self.assertEqual(self.run_source(*flags, "--transcript", self.speech), 0)
+        base = self.session / "versions/v001"
+        plan = json.loads((base / "edit_plan.json").read_text())
+        self.assertIn("Exportar decisiones JSON", (base / "edit_report.html").read_text())
+        before = file_hash(base / "edited.mp4")
+        self.assertEqual(plan["decisions"][0]["action"], "REVIEW")
+        from clipper.checkpoints import fingerprint
+        from clipper.source_edit.diagnostics import export_bundle, replay_bundle
+
+        decision = {**plan["decisions"][0], "action": "SHORTEN", "start": plan["decisions"][0]["start"] + .25}
+        payload = {"schema_version": plan["schema_version"], "source_sha256": plan["source_sha256"],
+                   "duration": plan["duration"], "review_base_version": "v001",
+                   "review_plan_sha256": fingerprint(plan), "confirm_visual_review": True, "decisions": [decision]}
+        review = self.root / "review.json"
+        review.write_text(json.dumps(payload), encoding="utf-8")
+        with patch("clipper.source_edit.session.analyze", side_effect=AssertionError("new inference")):
+            self.assertEqual(self.run_source(*flags, "--source-edit-plan-in", review), 0)
+        result = json.loads((self.session / "versions/v002/edit_plan.json").read_text())
+        self.assertEqual(result["removed"][0]["start"], decision["start"])
+        self.assertEqual(file_hash(base / "edited.mp4"), before)
+        bundle = self.root / "safe.zip"
+        export_bundle(self.session, bundle, version_id="v002")
+        self.assertTrue(replay_bundle(bundle)["matches_export"])
+
     def test_offline_rejects_unavailable_remote_without_downloading(self):
         with patch("clipper.source_edit.session.download_video") as download:
             self.assertEqual(main(["https://youtu.be/example", *self.flags, "--source-edit", "only"]), 1)
